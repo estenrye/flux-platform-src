@@ -1,0 +1,43 @@
+# Restore drill (CA-AT8, CA-R12): a scratch CNPG cluster restored from the step-ca-db backups in SeaweedFS.
+# NOT in any kustomization: apply by hand (docs/runbooks/step-ca.md, "Restore drill") and delete afterwards.
+# Same pattern as the 2026-11-15 Harbor drill (docs/runbooks/harbor.md).
+#
+# - Its ServiceAccount is `step-ca-db-drill` (CNPG names it after the Cluster). That subject is a second
+#   statement in the StepCaDbBarman trust policy (applications/seaweedfs/base/resources/eso.external-secret.iam-config.yaml);
+#   without it the restore gets AccessDenied from STS.
+# - No `plugins:` block: the drill must never archive WAL or write a base backup into the real bucket.
+# - No recoveryTarget: it replays all archived WAL up to the latest segment. For point-in-time, add
+#   `recoveryTarget: {targetTime: "<UTC timestamp>"}` under bootstrap.recovery.
+# - storageClass `-delete`: the volume goes away with the Cluster.
+# - core-infra has no default-deny policy today (no GlobalNetworkPolicy; the `step-ca-db` NetworkPolicy selects
+#   cnpg.io/cluster=step-ca-db only), so the scratch pod is unrestricted. If a default-deny is ever added, the
+#   drill needs the same egress to SeaweedFS (filer, 8333), the apiserver (6443) and DNS as step-ca-db.yaml.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: step-ca-db-drill
+  namespace: step-ca
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.3@sha256:5e30290fba3d990b08a9caea6ddb49c661ad8246cbb2688adad7e6cc78df6c3f
+  storage:
+    size: 10Gi
+    storageClass: csi-cinder-sc-delete
+  projectedVolumeTemplate:
+    sources:
+      - serviceAccountToken:
+          audience: seaweedfs-s3
+          expirationSeconds: 3600
+          path: token
+  bootstrap:
+    recovery:
+      source: step-ca-db
+      database: stepcas
+      owner: stepcas
+  externalClusters:
+    - name: step-ca-db
+      plugin:
+        name: barman-cloud.cloudnative-pg.io
+        parameters:
+          barmanObjectName: step-ca-db-barman
+          serverName: step-ca-db

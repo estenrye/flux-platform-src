@@ -53,3 +53,11 @@ minted fresh, so anything still pinning the old fingerprint must re-bootstrap.
 
 Template/policy findings: [[step-ca-template-name-enforcement]]. Still unverified live: TLSRoute passthrough on
 `external-dedicated` (V4), pods reaching `pcd.rye.ninja` through NAT64, OIDC provisioner against in-cluster Keycloak.
+
+**Rollout 2026-11-29 (PR #380 + render #259 merged):** `step-ca-db` runs 3/3, archiving `True`, manual backup
+`step-ca-db-manual-20261129` completed, Keycloak config Job ran clean. Fixes on the way: the bucket hook failed once
+with "Not current leader" (retry fine); the live `seaweedfs-iam-config` lacked `StepCaDbBarman` until the Secret was
+deleted and the filers restarted (STS signing key rotated, no visible harm). Go-live PR `feat/step-ca-go-live` wires
+the app, adds the `step-ca-db-drill` trust statement and `tests/step-ca/restore-drill.cluster.yaml`. Drill plan is in
+the runbook (round 1 mechanics, round 2 CA-AT8 after acceptance). Cluster access: [[reference-kubeconfig]] is in the
+user memory, `KUBECONFIG=~/.kube/kubeconfig`.

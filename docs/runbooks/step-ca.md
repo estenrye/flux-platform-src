@@ -41,19 +41,46 @@ no more). Requirements: `pcd-lab-manager/docs/superpowers/specs/2026-11-17-openb
 
 ## Go-live (human steps, in order)
 
-1. **Rollout prerequisites (merge of this PR):**
-   - SeaweedFS IAM: `seaweedfs-iam-config` is CreatedOnce. Check the live Secret has `StepCaDbBarman`
-     (`kubectl -n seaweedfs get secret seaweedfs-iam-config -o jsonpath='{.data.iam\.json}' | base64 -d | grep StepCaDb`).
-     If not, follow `docs/memory/eso-createdonce-trust-policy-edits.md`. Never delete the Secret as a shortcut
-     (it regenerates the STS signing key). Confirm bucket `step-ca-db-barman` exists.
-   - Restart the database pods after the ObjectStore appears (the barman sidecar reads `AWS_ROLE_ARN` at start):
-     `kubectl -n step-ca annotate cluster step-ca-db kubectl.kubernetes.io/restartedAt=$(date -u +%FT%TZ) --overwrite`;
-     then a manual `Backup` and check `ContinuousArchiving` is `True`.
-   - Re-run the Keycloak config Job (creates client `step-ca`, group `ACL_StepCA_Admin`, and esten's membership),
-     the way `docs/runbooks/gitea.md` describes.
-2. **Restore drill (CA-AT8, before go-live):** restore `step-ca-db` to a scratch cluster from SeaweedFS
-   (`target: primary`, `serverName` set, scratch cluster needs its own NetworkPolicies and role).
-3. **Root ceremony (esten, physical, offline; commands unverified until run on the real tokens):** two
+1. **Rollout prerequisites (PR 1, done 2026-11-29):**
+   - SeaweedFS IAM: `seaweedfs-iam-config` is CreatedOnce, so the merged template does not reach the live Secret.
+     Check it (`kubectl -n seaweedfs get secret seaweedfs-iam-config -o jsonpath='{.data.iam\.json}' | base64 -d | grep -c StepCaDb`;
+     `0` means the barman sidecar gets `AccessDenied` from STS). Roll it out the way the header of
+     `eso.external-secret.iam-config.yaml` says: delete the Secret, let ESO recreate it, then
+     `kubectl -n seaweedfs rollout restart sts/seaweedfs-filer` (the filers read it only at start; about 1.5 minutes).
+     **This rotates the STS signing key** (it comes from an ESO Password generator, so any re-render draws a new
+     one, patch route included). Effect on 2026-11-29: none visible; all seven databases kept archiving. Baseline
+     `ContinuousArchiving` on every `clusters.postgresql.cnpg.io` before and check it after.
+   - The `seaweedfs-bucket-hook` Job can fail once with `raft.Server: Not current leader` (the hook reaches the masters
+     through their Service). The masters were healthy; deleting the Job and `flux reconcile kustomization flux-platform
+     -n flux-system --with-source` re-ran it cleanly. Confirm bucket `step-ca-db-barman` exists.
+   - Take a manual `Backup` and check `ContinuousArchiving` is `True` (done: `step-ca-db-manual-20261129`).
+   - Re-run the Keycloak config Job (creates client `step-ca`, group `ACL_StepCA_Admin`, and esten's membership):
+     a Flux reconcile recreates `keycloak-config-cli` when it is missing (it has a 600 s TTL). Verify the client and
+     the group in the Keycloak admin UI; the Job log does not name resources.
+2. **Restore drill (CA-AT8, CA-R12).** Same pattern as the Harbor drill (`docs/runbooks/harbor.md`). Manifest:
+   `tests/step-ca/restore-drill.cluster.yaml` (scratch Cluster `step-ca-db-drill`, one instance, no WAL archiving,
+   not in any kustomization). Two rounds, because CA-AT8 expects issued certificates and revocations to be present
+   and `step-ca-db` is empty until the CA runs:
+   - **Round 1, mechanics (any time after the database archives; needs no running CA).**
+     1. The recovery pod authenticates as its own ServiceAccount, `step-ca:step-ca-db-drill`, which is a second
+        trust statement on `StepCaDbBarman` (added with the go-live PR, and kept: it exists only while a drill runs,
+        and the drill cluster never archives). Merging the IAM change needs the Secret roll above (delete, filer restart).
+     2. Marker in the live database **after** the last base backup, so WAL replay is proven:
+        `kubectl -n step-ca exec step-ca-db-1 -c postgres -- psql -d stepcas -c "create table drill_marker as select now() as at, 'round1' as note; select pg_switch_wal();"`
+        then wait until `kubectl -n step-ca get cluster step-ca-db` shows archiving `True` and a new segment in the
+        sidecar log (`Archived WAL file`).
+     3. `kubectl apply -f tests/step-ca/restore-drill.cluster.yaml`; wait for `Cluster in healthy state` (Harbor took
+        about 3.5 minutes).
+     4. Compare: `kubectl -n step-ca exec step-ca-db-drill-1 -c postgres -- psql -d stepcas -c "select * from drill_marker; \dt"`
+        must show the marker row, and the table list must equal the live one.
+     5. Tear down: `kubectl -n step-ca delete cluster step-ca-db-drill` (the `-delete` volume goes with it), then
+        `drop table drill_marker` in the live database. Record the time, the size and the result below.
+   - **Round 2, CA-AT8 proper (after acceptance, with real data).** Issue a few certificates with `agent-test`, revoke
+     one, wait for the next WAL archive, then repeat steps 3-5 and check the issued and revoked certificates are
+     present in the scratch database (`select count(*)` on the step-ca tables, live against drill). Revocations
+     after the restore point are re-applied from the revocation log (CA-R12). This round gates handing the CA to
+     Scotty (spec §20: CA-AT1-AT8 and AT10 pass before OpenBao consumption).
+3. **Root ceremony (esten, physical, offline; done 2026-11-28/29, the commands below worked as written):** two
    Nitrokey 3A Minis (firmware 1.9.1), one per root, one at a time on an offline Rocky live ISO with `opensc`,
    `pynitrokey[pcsc]` (`nitropy`) and `step-kms-plugin` installed beforehand (a reboot loses them; stage the
    packages and wheels on a USB stick). Never plug in both tokens at once.
@@ -96,10 +123,11 @@ no more). Requirements: `pcd-lab-manager/docs/superpowers/specs/2026-11-17-openb
       secret and the list 401 (verified 2026-11-29).
    4. Store id and secret in 1Password (`core-infra` vault, item `step-ca-barbican-credential`, fields `username` (the application credential id) and
       `credential` (the secret)). Track a yearly rotation issue. **Never** store any of this in OpenBao.
-5. **Fill the repo (go-live PR):** `resources/pki.configmap.yaml` (root A, root B and intermediate PEMs, the two SSH CA
+5. **Fill the repo and wire the app (go-live PR):** `resources/pki.configmap.yaml` (root A, root B and intermediate PEMs, the two SSH CA
    public keys: done 2026-11-29), `resources/key-fetch.configmap.yaml` (the three UUIDs), `defaults.json` `fingerprint` (root A),
-   `REPLACE_LAB_APPLY_SOURCE_ADDRESSES` if the lab SSH spec is ready; uncomment `applications/step-ca/base`
-   in `clusters/core-infra/kustomization.yaml`.
+   `REPLACE_LAB_APPLY_SOURCE_ADDRESSES` if the lab SSH spec is ready (**still a placeholder**: until set, `lab-apply`
+   SSH certs carry a `source-address` nothing matches, so they cannot log in); `applications/step-ca/base` is
+   uncommented in `clusters/core-infra/kustomization.yaml` by the go-live PR.
 6. **DNS and exposure:** `ca.rye.ninja` to `step-ca-gateway`'s address (external-dns / UniFi LAN record, as for
    Harbor). Verify the Gateway accepts a `TLSRoute` on `external-dedicated` (V4) and that the proxy reaches
    `step-certificates:9000` (post-DNAT port rules). UniFi zone rules for the gateway host and `fw-01`'s transit
@@ -126,4 +154,7 @@ no more). Requirements: `pcd-lab-manager/docs/superpowers/specs/2026-11-17-openb
 - Spec §20 assumes one root: Scotty's side must accept a two-root trust bundle. Open until agreed.
 - chainsaw suites for CA-AT1–AT8, AT10; the Gateway passthrough and NAT64 egress are unverified live.
 - The OIDC provisioner against in-cluster Keycloak is unverified (the offline test uses JWK stand-ins).
+- Restore drill rounds 1 and 2 (step 2) are not run. The Secret roll for the drill ServiceAccount follows the go-live merge.
+- DNS and exposure (step 6) and the acceptance suites (step 7) follow the go-live merge; until DNS exists nothing reaches the CA.
+- `REPLACE_LAB_APPLY_SOURCE_ADDRESSES` waits on Scotty's Phase 5 spec (applier-01's reserved address).
 - OpenBao (`bao.rye.ninja`), its database, auto-unseal and the `agents/` mount are PR 3.
