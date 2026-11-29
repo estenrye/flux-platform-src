@@ -16,3 +16,10 @@ metadata:
   temporary.
 
 Related: [[harbor-phase1-gotchas]].
+
+**Correction 2026-11-29:** the signing key comes from an ESO `Password` generator, so *every* re-render of the
+template draws a new key, whether you delete the Secret (the header of `eso.external-secret.iam-config.yaml`) or patch
+it to force a re-render. The key rotates either way. For the StepCaDbBarman roll-out (delete, then filer rolling
+restart) nothing visible broke: all seven CNPG databases kept `ContinuousArchiving=True`. Baseline and re-check
+`kubectl get clusters.postgresql.cnpg.io -A` around it. Deleting leaves a gap with no Secret (ESO recreated it within
+seconds here).
