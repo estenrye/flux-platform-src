@@ -39,8 +39,10 @@ podSecurityContext:
   runAsNonRoot: true
   runAsGroup: 1000
   fsGroup: 1000
+  # core-infra's baseline PodSecurity forbids Unconfined. The old controlplane runtime needed it to exec
+  # the binary; RuntimeDefault is untested here, so check the pod starts (docs/runbooks/step-ca.md).
   seccompProfile:
-    type: Unconfined
+    type: RuntimeDefault
 
 inject:
   enabled: true
