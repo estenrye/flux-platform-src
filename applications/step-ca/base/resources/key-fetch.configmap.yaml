@@ -1,0 +1,41 @@
+# Init-container script and the (non-secret) Barbican secret ids it fetches (CA-R18, OB-D18).
+# Flow: Keystone application credential (access rules limited to GET .../payload of exactly
+# these secrets; verified on pcd.rye.ninja 2026-11-19, docs/memory/pcd-barbican-access-rules.md)
+# -> token -> payload of each secret -> memory-backed emptyDir (/keys). No key reaches an image,
+# ConfigMap, git, a persistent volume or OpenBao (CA-R6).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: step-ca-key-fetch
+  namespace: step-ca
+data:
+  # Barbican secret UUIDs (created in the ceremony; the UUID is not a secret).
+  intermediate_ca_key.id: "af3a8dca-7e4b-48fd-89ce-7907db2efcc7"
+  ssh_host_ca_key.id: "88635d2a-2336-4474-bd9f-9bc209a500c7"
+  ssh_user_ca_key.id: "c8657fcc-4251-4fa0-9ac9-de8f9264acfc"
+  fetch.sh: |
+    #!/bin/sh
+    # Fails closed: any missing id, placeholder PKI file or non-2xx response exits non-zero and
+    # the pod does not start. Barbican is a single replica (PCD), so it retries before giving up.
+    set -eu
+    KS="${KEYSTONE_URL:?}"; BB="${BARBICAN_URL:?}"
+    for f in root_ca.crt root_ca_standby.crt intermediate_ca.crt ssh_user_ca_key.pub ssh_host_ca_key.pub; do
+      if [ ! -s "/pki/$f" ] || grep -q '^PLACEHOLDER' "/pki/$f"; then echo "refusing to start: /pki/$f is a placeholder" >&2; exit 1; fi
+    done
+    try() { n=0; until "$@"; do n=$((n+1)); [ "$n" -ge 20 ] && return 1; sleep 15; done; }
+    token() {
+      # the credential goes in through stdin, never argv
+      printf '{"auth":{"identity":{"methods":["application_credential"],"application_credential":{"id":"%s","secret":"%s"}}}}' \
+        "$APP_CRED_ID" "$APP_CRED_SECRET" |
+        curl -sS --fail --max-time 20 -D /tmp/h -o /dev/null -X POST "$KS/auth/tokens" -H 'Content-Type: application/json' --data @- &&
+        awk -F': ' 'tolower($1)=="x-subject-token"{gsub(/\r/,"",$2); print $2}' /tmp/h > /tmp/token && [ -s /tmp/token ]
+    }
+    try token || { echo "keystone token failed" >&2; exit 1; }
+    for name in intermediate_ca_key ssh_host_ca_key ssh_user_ca_key; do
+      id=$(cat "/ids/$name.id"); [ -n "$id" ] || { echo "no barbican id for $name" >&2; exit 1; }
+      try sh -c "curl -sS --fail --max-time 20 -H \"X-Auth-Token: \$(cat /tmp/token)\" -H 'Accept: application/octet-stream' '$BB/v1/secrets/$id/payload' -o '/keys/$name'" ||
+        { echo "barbican fetch of $name failed" >&2; exit 1; }
+      chmod 0400 "/keys/$name"
+    done
+    rm -f /tmp/token /tmp/h
+    echo "fetched 3 keys into memory"

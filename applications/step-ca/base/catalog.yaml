@@ -1,0 +1,18 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: step-ca
+  description: |-
+    Smallstep step-ca at ca.rye.ninja: agents' X.509 client certificates (per-agent OIDC
+    provisioners, 30 d, renewable) and the SSH CA. Two offline hardware-token roots (A signs, B standby); the online intermediate
+    and SSH CA keys come from Barbican at pod start. Backed by the step-ca-db CNPG cluster.
+  tags:
+    - certificates
+    - pki
+    - ssh
+    - platform
+    - infrastructure
+spec:
+  type: service
+  lifecycle: experimental
+  owner: platform-engineering

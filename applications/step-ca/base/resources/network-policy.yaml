@@ -1,0 +1,60 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: step-ca
+  namespace: step-ca
+  annotations:
+    ignore-check.kube-linter.io/dangling-networkpolicypeer-podselector: "CNPG creates PostgreSQL pods dynamically; the cnpg.io/cluster label is valid but pods do not exist in the static rendered manifest."
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: step-certificates
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Calico 3.33's Envoy Gateway runs the proxy in the Gateway's own namespace
+    # (docs/memory/calico-33-gateway-namespace-mode.md); Calico evaluates post-DNAT, so the
+    # targetPorts matter (docs/memory/calico-networkpolicy-dnat.md). Same-namespace test pods
+    # (chainsaw, label step-ca.io/test-access) use the same ports.
+    - from:
+        - podSelector: {}
+        - namespaceSelector:
+            matchLabels:
+              step-ca.io/test-access: "true"
+      ports:
+        - protocol: TCP
+          port: 9000
+        - protocol: TCP
+          port: 9001
+  egress:
+    # The database (CA-R11: CNPG, 3 instances).
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: step-ca-db
+      ports:
+        - protocol: TCP
+          port: 5432
+    # OIDC discovery and JWKS from Keycloak's service (pods cannot reach id.rye.ninja,
+    # docs/memory/gitea-core-infra.md).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
+    # The init container reaches Keystone and Barbican on pcd.rye.ninja:443. The nodes are
+    # IPv6-only, so that is the NAT64 prefix (as Gitea's mirror egress).
+    - to:
+        - ipBlock:
+            cidr: 64:ff9b::/96
+      ports:
+        - protocol: TCP
+          port: 443
+    - ports:
+        - protocol: TCP
+          port: 53
+        - protocol: UDP
+          port: 53

@@ -88,6 +88,18 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
+    # step-ca's OIDC provisioners (ca.rye.ninja): discovery document and JWKS, to verify the
+    # tokens esten's `step` CLI presents, over the in-cluster Service.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: step-ca
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: step-certificates
+      ports:
+        - protocol: TCP
+          port: 8080
   egress:
     - to:
         - podSelector:

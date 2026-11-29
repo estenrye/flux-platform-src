@@ -1,0 +1,94 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: step-ca-db-ca
+  namespace: step-ca
+spec:
+  isCA: true
+  commonName: step-ca-db-ca
+  secretName: step-ca-db-ca
+  duration: 87600h # 10 years
+  renewBefore: 8760h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages:
+    - digital signature
+    - cert sign
+    - crl sign
+  issuerRef:
+    group: cert-manager.io
+    kind: Issuer
+    name: step-ca-db-selfsigned
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: step-ca-db-server-tls
+  namespace: step-ca
+spec:
+  isCA: false
+  commonName: step-ca-db-rw
+  secretName: step-ca-db-server-tls
+  duration: 2160h # 90 days
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages:
+    - digital signature
+    - key encipherment
+    - server auth
+  dnsNames:
+    - step-ca-db-rw
+    - step-ca-db-rw.step-ca
+    - step-ca-db-rw.step-ca.svc
+    - step-ca-db-rw.step-ca.svc.cluster.local
+    - step-ca-db-r
+    - step-ca-db-r.step-ca
+    - step-ca-db-r.step-ca.svc
+    - step-ca-db-r.step-ca.svc.cluster.local
+    - step-ca-db-ro
+    - step-ca-db-ro.step-ca
+    - step-ca-db-ro.step-ca.svc
+    - step-ca-db-ro.step-ca.svc.cluster.local
+  # CNPG reloads the server certificate when the Secret carries this label.
+  secretTemplate:
+    labels:
+      cnpg.io/reload: ""
+  issuerRef:
+    group: cert-manager.io
+    kind: Issuer
+    name: step-ca-db-ca
+---
+# Client certificate for the streaming_replica role. Supplying it (with the CA
+# as clientCASecret) stops CNPG from generating its own client CA from
+# serverCASecret, which would need a ca.key this Secret does not carry.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: step-ca-db-replication
+  namespace: step-ca
+spec:
+  isCA: false
+  commonName: streaming_replica
+  secretName: step-ca-db-replication-tls
+  duration: 2160h # 90 days
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages:
+    - digital signature
+    - key encipherment
+    - client auth
+  secretTemplate:
+    labels:
+      cnpg.io/reload: ""
+  issuerRef:
+    group: cert-manager.io
+    kind: Issuer
+    name: step-ca-db-ca

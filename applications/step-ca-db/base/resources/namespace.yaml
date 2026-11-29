@@ -1,0 +1,7 @@
+# Owned here (as keycloak-db owns keycloak); applications/step-ca deploys into it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: step-ca
+  labels:
+    step-ca.io/test-access: "true"
