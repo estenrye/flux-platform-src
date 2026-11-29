@@ -1,0 +1,110 @@
+# cert-manager-approver-policy is cluster-wide and the built-in approver is
+# disabled, so these Certificates sit WaitingForApproval forever unless a
+# CertificateRequestPolicy matches them AND cert-manager's ServiceAccount has
+# the `use` grant (same pattern as applications/vertical-pod-autoscaler).
+apiVersion: policy.cert-manager.io/v1alpha1
+kind: CertificateRequestPolicy
+metadata:
+  name: step-ca-db-ca
+spec:
+  allowed:
+    commonName:
+      required: true
+      value: step-ca-db-ca
+    isCA: true
+    usages:
+      - digital signature
+      - cert sign
+      - crl sign
+  selector:
+    issuerRef:
+      group: cert-manager.io
+      kind: Issuer
+      name: step-ca-db-selfsigned
+    namespace:
+      matchNames:
+        - step-ca
+---
+apiVersion: policy.cert-manager.io/v1alpha1
+kind: CertificateRequestPolicy
+metadata:
+  name: step-ca-db-server
+spec:
+  allowed:
+    commonName:
+      required: true
+      value: step-ca-db-rw
+    dnsNames:
+      required: true
+      values:
+        - step-ca-db-r
+        - step-ca-db-r.step-ca
+        - step-ca-db-r.step-ca.svc
+        - step-ca-db-r.step-ca.svc.cluster.local
+        - step-ca-db-ro
+        - step-ca-db-ro.step-ca
+        - step-ca-db-ro.step-ca.svc
+        - step-ca-db-ro.step-ca.svc.cluster.local
+        - step-ca-db-rw
+        - step-ca-db-rw.step-ca
+        - step-ca-db-rw.step-ca.svc
+        - step-ca-db-rw.step-ca.svc.cluster.local
+    isCA: false
+    usages:
+      - digital signature
+      - key encipherment
+      - server auth
+  selector:
+    issuerRef:
+      group: cert-manager.io
+      kind: Issuer
+      name: step-ca-db-ca
+    namespace:
+      matchNames:
+        - step-ca
+---
+apiVersion: policy.cert-manager.io/v1alpha1
+kind: CertificateRequestPolicy
+metadata:
+  name: step-ca-db-replication
+spec:
+  allowed:
+    commonName:
+      required: true
+      value: streaming_replica
+    isCA: false
+    usages:
+      - digital signature
+      - key encipherment
+      - client auth
+  selector:
+    issuerRef:
+      group: cert-manager.io
+      kind: Issuer
+      name: step-ca-db-ca
+    namespace:
+      matchNames:
+        - step-ca
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cert-manager-policy:step-ca-db
+rules:
+  - apiGroups: ["policy.cert-manager.io"]
+    resources: ["certificaterequestpolicies"]
+    verbs: ["use"]
+    resourceNames: ["step-ca-db-ca", "step-ca-db-server", "step-ca-db-replication"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cert-manager-policy:step-ca-db
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cert-manager-policy:step-ca-db
+subjects:
+  - kind: ServiceAccount
+    name: cert-manager
+    namespace: cert-manager

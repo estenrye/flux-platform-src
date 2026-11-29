@@ -1,0 +1,21 @@
+# Self-signed CA for step-ca-db's server certificate (the chain is private to
+# the step-ca namespace; step-ca trusts the CA through the ca.crt in
+# step-ca-db-server-tls):
+#   step-ca-db-selfsigned (Issuer) -> step-ca-db-ca (Certificate, isCA)
+#     -> step-ca-db-ca (Issuer) -> step-ca-db-server-tls (Certificate)
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: step-ca-db-selfsigned
+  namespace: step-ca
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: step-ca-db-ca
+  namespace: step-ca
+spec:
+  ca:
+    secretName: step-ca-db-ca

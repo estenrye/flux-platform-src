@@ -1,0 +1,17 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: step-ca-db
+  description: |-
+    CloudNativePG PostgreSQL cluster (3 instances) behind step-ca at
+    ca.rye.ninja: issued certificates, revocations and SSH state. Backs up to
+    SeaweedFS (bucket step-ca-db-barman, role StepCaDbBarman).
+  tags:
+    - database
+    - step-ca
+    - platform
+    - infrastructure
+spec:
+  type: service
+  lifecycle: production
+  owner: platform-engineering

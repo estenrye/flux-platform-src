@@ -1,0 +1,247 @@
+# step-ca for ca.rye.ninja (spec: pcd-lab-manager docs/superpowers/specs/2026-11-17-openbao-consumption-design.md §20).
+# Hierarchy (CA-R1): two OFFLINE roots (A signs, B is standby) on Nitrokey 3A Minis (never on the cluster) and
+# this pod's ONLINE intermediate (1 y, maxPathLen 0). The intermediate and the SSH CA keys
+# are fetched from Barbican by an init container into memory-backed storage (CA-R18,
+# resources/key-fetch.configmap.yaml); only public certificates are in git
+# (resources/pki.configmap.yaml). Nothing here depends on OpenBao (CA-R6).
+kind: Deployment
+replicaCount: 1 # the chart supports one replica; HA = CNPG + restart (CA-R11)
+
+resources:
+  limits:
+    cpu: 500m
+    memory: 512Mi
+  requests:
+    cpu: 50m
+    memory: 128Mi
+
+ca:
+  env:
+    - name: PGPASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: step-ca-db-app
+          key: password
+  # step-ca binary has CAP_NET_BIND_SERVICE as a file capability; it must be present in the bounding set or execve fails with EPERM.
+  containerSecurityContext:
+    allowPrivilegeEscalation: true
+    readOnlyRootFilesystem: false
+    runAsNonRoot: true
+    runAsUser: 1000
+    capabilities:
+      drop:
+        - ALL
+      add:
+        - NET_BIND_SERVICE
+
+podSecurityContext:
+  runAsUser: 1000
+  runAsNonRoot: true
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: Unconfined
+
+inject:
+  enabled: true
+  config:
+    files:
+      ca.json:
+        # Two roots (ADR 0032): A signs the intermediate, B is the trusted standby. /roots.pem serves both.
+        root:
+          - /home/step/pki/root_ca.crt
+          - /home/step/pki/root_ca_standby.crt
+        federatedRoots: []
+        crt: /home/step/pki/intermediate_ca.crt
+        key: /home/step/keys/intermediate_ca_key
+        address: 0.0.0.0:9000
+        insecureAddress: 0.0.0.0:9001
+        dnsNames:
+          - ca.rye.ninja
+          - step-certificates.step-ca.svc.cluster.local
+          - 127.0.0.1
+        logger:
+          format: json
+        # SSH CA (CA-R9): separate user and host CA keys, never the X.509 keys.
+        ssh:
+          hostKey: /home/step/keys/ssh_host_ca_key
+          userKey: /home/step/keys/ssh_user_ca_key
+        db:
+          type: postgresql
+          # verify-full against the database's private cert-manager CA (not step-ca:
+          # CA-R6). The password comes from PGPASSWORD (step-ca-db-app, created by CNPG).
+          dataSource: "postgresql://stepcas@step-ca-db-rw.step-ca.svc.cluster.local:5432/stepcas?sslmode=verify-full&sslrootcert=/home/step/db-ca/ca.crt"
+        crl:
+          enabled: true
+          generateOnRevoke: true
+          idpURL: http://ca.rye.ninja/1.0/crl
+        authority:
+          claims:
+            minTLSCertDuration: 5m
+            maxTLSCertDuration: 720h
+            defaultTLSCertDuration: 720h
+            disableRenewal: false
+            allowRenewalAfterExpiry: false
+          provisioners:
+            # --- agent-scotty: X.509 client certs for Scotty's consumers (CA-R2..R4). ---
+            # The ONLY way to a first certificate is an esten login with MFA (group
+            # ACL_StepCA_Admin) at Keycloak; the provisioner signs a CSR made on the client.
+            # Pods reach Keycloak by its service (docs/memory/gitea-core-infra.md).
+            - type: OIDC
+              name: agent-scotty
+              clientID: step-ca
+              clientSecret: ""
+              configurationEndpoint: http://keycloak-http.keycloak.svc.cluster.local/realms/ryezone-labs/.well-known/openid-configuration
+              groups:
+                - ACL_StepCA_Admin
+              claims:
+                minTLSCertDuration: 5m
+                maxTLSCertDuration: 720h
+                defaultTLSCertDuration: 720h
+                allowRenewalAfterExpiry: false
+              options:
+                x509:
+                  # X.509 name constraints cannot restrict a URI's PATH (only its host), so
+                  # the per-agent identity rule lives here: exactly one URI SAN
+                  # spiffe://agents.rye.ninja/scotty/<consumer>, CN scotty-<consumer>, no DNS,
+                  # IP or email SANs, clientAuth only, and the OIDC user's email is never copied.
+                  # Verified by tests/step-ca/test-provisioner-templates.sh.
+                  template: |
+                    {{- if ne (len .SANs) 1 }}{{ fail "exactly one URI SAN is required" }}{{ end }}
+                    {{- $san := index .SANs 0 }}
+                    {{- if ne $san.Type "uri" }}{{ fail "only a URI SAN is allowed" }}{{ end }}
+                    {{- if not (regexMatch "^spiffe://agents[.]rye[.]ninja/scotty/(applier|runtime)$" $san.Value) }}{{ fail "URI SAN outside spiffe://agents.rye.ninja/scotty/" }}{{ end }}
+                    {{- if not (regexMatch "^scotty-(applier|runtime)$" .Subject.CommonName) }}{{ fail "CN must be scotty-<consumer>" }}{{ end }}
+                    {
+                      "subject": {"commonName": {{ toJson .Subject.CommonName }}},
+                      "sans": {{ toJson .SANs }},
+                      "keyUsage": ["digitalSignature"],
+                      "extKeyUsage": ["clientAuth"],
+                      "basicConstraints": {"isCA": false}
+                    }
+                ssh:
+                  # SSH HOST certs only, for Scotty's lab hosts (CA-R9, OB-D21): short name + FQDN
+                  # principals, no IP principals, 30 d, renewed with `step ssh renew`. Enforced in
+                  # the template, because step-ca's `policy` blocks did not restrict principals
+                  # in the offline test (tests/step-ca/test-provisioner-templates.sh).
+                  template: |
+                    {{- if ne .Type "host" }}{{ fail "agent-scotty issues SSH host certificates only" }}{{ end }}
+                    {{- range .Principals }}{{- if not (regexMatch "^([a-z0-9-]+([.]lab[.]rye[.]local)?|pcd-lab-manager([.]rye[.]ninja)?)$" .) }}{{ fail "host principal outside the lab domain" }}{{ end }}{{- end }}
+                    {
+                      "type": {{ toJson .Type }},
+                      "keyId": {{ toJson .KeyID }},
+                      "principals": {{ toJson .Principals }},
+                      "extensions": {}
+                    }
+            # --- agent-scotty-ssh: Scotty's consumers swap their X.509 client cert for an SSH
+            # USER cert (CA-R9, OB-D21). X5C trusts only this CA's online intermediate. ---
+            - type: X5C
+              name: agent-scotty-ssh
+              roots: INTERMEDIATE_PLACEHOLDER
+              claims:
+                enableSSHCA: true
+                minUserSSHCertDuration: 5m
+                defaultUserSSHCertDuration: 1h
+                maxUserSSHCertDuration: 16h
+                allowRenewalAfterExpiry: false
+              options:
+                ssh:
+                  template: |
+                    {{- if ne .Type "user" }}{{ fail "agent-scotty-ssh issues SSH user certificates only" }}{{ end }}
+                    {{- if ne (len .Principals) 1 }}{{ fail "exactly one principal is required" }}{{ end }}
+                    {{- if not (regexMatch "^(scotty|lab-apply)$" (index .Principals 0)) }}{{ fail "principal must be scotty or lab-apply" }}{{ end }}
+                    {
+                      "type": {{ toJson .Type }},
+                      "keyId": {{ toJson .KeyID }},
+                      "principals": {{ toJson .Principals }},
+                      {{- if has "lab-apply" .Principals }}
+                      "criticalOptions": {"source-address": "REPLACE_LAB_APPLY_SOURCE_ADDRESSES"},
+                      "extensions": {}
+                      {{- else }}
+                      "extensions": {"permit-pty": ""}
+                      {{- end }}
+                    }
+            # --- human-esten: esten's own SSH user certs, principal esten only (OB-D21). ---
+            - type: OIDC
+              name: human-esten
+              clientID: step-ca
+              clientSecret: ""
+              configurationEndpoint: http://keycloak-http.keycloak.svc.cluster.local/realms/ryezone-labs/.well-known/openid-configuration
+              groups:
+                - ACL_StepCA_Admin
+              claims:
+                enableSSHCA: true
+                minUserSSHCertDuration: 5m
+                defaultUserSSHCertDuration: 16h
+                maxUserSSHCertDuration: 16h
+              options:
+                ssh:
+                  template: |
+                    {{- if ne .Type "user" }}{{ fail "human-esten issues SSH user certificates only" }}{{ end }}
+                    {{- if ne (len .Principals) 1 }}{{ fail "exactly one principal is required" }}{{ end }}
+                    {{- if ne (index .Principals 0) "esten" }}{{ fail "principal must be esten" }}{{ end }}
+                    {
+                      "type": {{ toJson .Type }},
+                      "keyId": {{ toJson .KeyID }},
+                      "principals": {{ toJson .Principals }},
+                      "extensions": {"permit-pty": ""}
+                    }
+        tls:
+          cipherSuites:
+            - TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305
+            - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+            - TLS_AES_128_GCM_SHA256
+          minVersion: 1.2
+          maxVersion: 1.3
+          renegotiation: false
+      defaults.json:
+        ca-url: https://step-certificates.step-ca.svc.cluster.local
+        ca-config: /home/step/config/ca.json
+        # Root A's SHA-256 (the one that signs the intermediate); root B's is in resources/pki.configmap.yaml.
+        fingerprint: "3a10cccf8bacea50f49c60534996dbcd32e48bbefe3fc035e00057f193a52295"
+        root: /home/step/pki/root_ca.crt
+  certificates:
+    root_ca: ""
+    intermediate_ca: ""
+  secrets:
+    x509:
+      enabled: false
+    ca_password: ""
+    provisioner_password: ""
+
+bootstrap:
+  enabled: false
+
+extraVolumes:
+  - name: config-rw
+    emptyDir: {}
+  - name: pki
+    configMap:
+      name: step-ca-pki
+  - name: keys
+    emptyDir:
+      medium: Memory
+      sizeLimit: 1Mi
+  - name: db-ca
+    secret:
+      secretName: step-ca-db-server-tls
+      items:
+        - key: ca.crt
+          path: ca.crt
+  - name: key-fetch
+    configMap:
+      name: step-ca-key-fetch
+      defaultMode: 0555
+
+extraVolumeMounts:
+  - name: config-rw
+    mountPath: /home/step/config-rw
+  - name: pki
+    mountPath: /home/step/pki
+    readOnly: true
+  - name: keys
+    mountPath: /home/step/keys
+    readOnly: true
+  - name: db-ca
+    mountPath: /home/step/db-ca
+    readOnly: true

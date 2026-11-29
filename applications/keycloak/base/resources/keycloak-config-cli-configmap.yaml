@@ -55,6 +55,10 @@ data:
       - name: ACL_harbor-proxy-pull
       # ntfy (ntfy.rye.ninja) web UI: oauth2-proxy admits ACL_ntfy-users only.
       - name: ACL_ntfy-users
+      # step-ca (ca.rye.ninja): the OIDC provisioners (agent-*, human-esten) admit
+      # only this group, so a first client certificate or an esten SSH certificate
+      # needs a Keycloak login (with the realm's MFA) as a member.
+      - name: ACL_StepCA_Admin
 
     # Groups-as-OIDC-claims, assigned per client (not realm-wide
     # defaultDefaultClientScopes). full.path: false so the claim value is the
@@ -96,6 +100,7 @@ data:
           - ACL_gitea-admins
           - ACL_harbor-admins
           - ACL_ntfy-users
+          - ACL_StepCA_Admin
           - ACL_Kubernetes_cluster-admin
           - ACL_Kubernetes_cluster-admin_core-infra
       # Scotty (pcd-lab-manager agent). Least privilege: Gitea sign-in only
@@ -198,6 +203,31 @@ data:
           - https://ntfy.rye.ninja/oauth2/callback
         webOrigins:
           - https://ntfy.rye.ninja
+        attributes:
+          pkce.code.challenge.method: S256
+        defaultClientScopes:
+          - web-origins
+          - acr
+          - profile
+          - roles
+          - basic
+          - email
+          - groups
+      # step-ca OIDC provisioners (ca.rye.ninja). The `step` CLI on esten's laptop is
+      # the client: authorization code with PKCE S256 and a loopback redirect, so it
+      # is a public client with no secret (the provisioners carry no clientSecret
+      # either). Run `step ca token ... --listen 127.0.0.1:10000`.
+      - clientId: step-ca
+        name: "step-ca"
+        enabled: true
+        publicClient: true
+        standardFlowEnabled: true
+        implicitFlowEnabled: false
+        directAccessGrantsEnabled: false
+        serviceAccountsEnabled: false
+        redirectUris:
+          - http://127.0.0.1:10000/*
+          - http://localhost:10000/*
         attributes:
           pkce.code.challenge.method: S256
         defaultClientScopes:

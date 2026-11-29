@@ -61,3 +61,6 @@
 - [NAT64 tayga unit race](nat64-tayga-unit-race.md) — 2026-11-13: packaged tayga init script lost a race with tayga-priv, ~8h NAT64 outage; native unit fix; reach the VM via guest agent
 - [Harbor phase 1 gotchas](harbor-phase1-gotchas.md) — registry has no web identity, SeaweedFS needs ReadAcp/WriteAcp, CreatedOnce secret patches get reverted, token realm follows request host
 - [ESO CreatedOnce trust-policy edits](eso-createdonce-trust-policy-edits.md) — live patches revert, spec changes don't re-render; merge, then patch with the same content, then restart the filers
+- [PCD Barbican access rules](pcd-barbican-access-rules.md) — verified 2026-11-19: an application credential with access rules reads exactly one Barbican payload (denials are 401); backend is default Simple Crypto, one replica; create the real credential in a tenant project with reader only
+- [step-ca template name enforcement](step-ca-template-name-enforcement.md) — URI-SAN paths can't be restricted by X.509 name policy; per-agent identity and SSH principals are enforced in templates (regexMatch + fail), tested offline against a real step-ca
+- [step-ca on core-infra (ca.rye.ninja)](step-ca-core-infra.md) — PR 1 status for Scotty's OpenBao spec §20: what is built, what is held for the root ceremony/Barbican, old root retired

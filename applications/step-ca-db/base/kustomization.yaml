@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# The step-ca namespace is owned here; applications/step-ca deploys into it.
+# The database's TLS comes from a private cert-manager CA, never from step-ca
+# itself (spec CA-R6: step-ca must not depend on anything it issues for).
+resources:
+  - resources/namespace.yaml
+  - resources/network-policy.yaml
+  - resources/tls.issuers.yaml
+  - resources/tls.certificates.yaml
+  - resources/tls.certificate-request-policies.yaml
+  - resources/step-ca-db.cluster.yaml
+  - resources/barman-objectstore.yaml
+  - resources/scheduled-backup.yaml

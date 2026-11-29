@@ -1,0 +1,33 @@
+# Public entry for ca.rye.ninja. Not named "step-ca": Calico 3.33's bundled Envoy Gateway
+# deploys the proxy into the Gateway's namespace under a ServiceAccount named after the Gateway
+# (docs/memory/calico-33-gateway-namespace-mode.md).
+# 443 is TLS PASSTHROUGH (CA-R10): step-ca serves its own TLS and checks client certs on /renew;
+# Envoy cannot validate them and must not terminate. 80 serves only the CRL path.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: step-ca-gateway
+  namespace: step-ca
+spec:
+  gatewayClassName: external-dedicated
+  listeners:
+    - name: https-passthrough
+      port: 443
+      protocol: TLS
+      hostname: ca.rye.ninja
+      tls:
+        mode: Passthrough
+      allowedRoutes:
+        namespaces:
+          from: Same
+        kinds:
+          - kind: TLSRoute
+    - name: http-crl
+      port: 80
+      protocol: HTTP
+      hostname: ca.rye.ninja
+      allowedRoutes:
+        namespaces:
+          from: Same
+        kinds:
+          - kind: HTTPRoute

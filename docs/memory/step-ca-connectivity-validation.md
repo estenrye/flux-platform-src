@@ -7,6 +7,10 @@ metadata:
 
 # step-ca Connectivity Validation
 
+> **Superseded 2026-11-19:** the controlplane's root `6cdc50de…` below is retired. The new core-infra
+> `ca.rye.ninja` uses a freshly minted HSM root; see [[step-ca-core-infra]]. The checks (`/health`,
+> `/root/<fp>`, root vs intermediate) still apply with the new fingerprint.
+
 Endpoint: **`https://ca.rye.ninja`** (M2 design A3 — born on the fresh
 root; the old `ca.crossplane.rye.ninja` died with Spot). Envoy TLS
 passthrough on the GUA VIP; LAN resolution via UniFi/split-horizon DNS64.

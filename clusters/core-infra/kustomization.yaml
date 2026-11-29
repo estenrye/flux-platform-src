@@ -95,6 +95,12 @@ resources:
 # is behind oauth2-proxy and the Keycloak `ntfy` client; docs/runbooks/ntfy.md
 - ../../applications/ntfy/base
 - ../../applications/ntfy-db/base
+# step-ca (ca.rye.ninja): step-ca-db owns the step-ca namespace and backs up to SeaweedFS
+# (bucket step-ca-db-barman, role StepCaDbBarman). The step-ca app itself is NOT wired yet: it
+# needs the offline-root ceremony and the Barbican key ids first (docs/runbooks/step-ca.md,
+# "Go-live"). Uncomment it in the PR that fills applications/step-ca/base/resources/pki.configmap.yaml.
+- ../../applications/step-ca-db/base
+# - ../../applications/step-ca/base
 # Gitea Actions runners: ephemeral act_runner + rootless DinD pods, one per queued
 # job, created by a KEDA ScaledJob.
 - ../../applications/gitea-runner/base

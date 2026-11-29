@@ -1,0 +1,60 @@
+# PUBLIC trust material only (CA-R7): the offline root and this CA's online intermediate, as
+# separate labelled PEMs, plus the SSH user/host CA public keys. Filled in by the root ceremony
+# PR (docs/runbooks/step-ca.md); until then the placeholders keep the pod from starting
+# (the init container refuses an empty or placeholder file), which is the intended fail-closed
+# state. Never put a private key here.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: step-ca-pki
+  namespace: step-ca
+data:
+  # ROOT A (offline, Nitrokey 3A Mini; SIGNS the intermediate). Not the intermediate: the 2026-07
+  # "root vs intermediate" mix-up. SHA-256 3A:10:CC:CF:8B:AC:EA:50:F4:9C:60:53:49:96:DB:CD:32:E4:8B:BE:FE:3F:C0:35:E0:00:57:F1:93:A5:22:95
+  root_ca.crt: |
+    -----BEGIN CERTIFICATE-----
+    MIIBsTCCAVegAwIBAgIUce209wQ3Yy40z5xV5L/EU7qRAxwwCgYIKoZIzj0EAwIw
+    NTEcMBoGA1UEAwwTUnllem9uZSBMYWJzIFJvb3QgQTEVMBMGA1UECgwMUnllem9u
+    ZSBMYWJzMB4XDTI2MTEyOTA1MzMyNFoXDTM2MTEyNjA1MzMyNFowNTEcMBoGA1UE
+    AwwTUnllem9uZSBMYWJzIFJvb3QgQTEVMBMGA1UECgwMUnllem9uZSBMYWJzMFkw
+    EwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEi3Ub7RUINhQQb2EVS0OZOc69Q7cAO0aZ
+    Rs0qJDpgHpqpmH+JqMybnmt8SJwSnGZJJXc0hBwi31XTl9tLep1PaaNFMEMwEgYD
+    VR0TAQH/BAgwBgEB/wIBATAOBgNVHQ8BAf8EBAMCAQYwHQYDVR0OBBYEFN0rC1E7
+    QDgGebCogoMJGHBzYxh/MAoGCCqGSM49BAMCA0gAMEUCICYX+UWW2VMlaepL7MXu
+    +fuKxVCSj/ai9J0MVkP2Ig3YAiEAm8txJsR1pRTDePYhaRkonpkDfNoKCkyPkGGZ
+    SeMUBN0=
+    -----END CERTIFICATE-----
+  # ROOT B (offline, second Nitrokey 3A Mini; STANDBY, signs nothing until A is lost). Trusted from day one.
+  # SHA-256 9F:9A:B1:BB:C1:6B:29:7C:69:59:C1:0E:ED:D5:C5:CA:E7:09:4B:60:C8:14:52:29:16:81:6B:35:74:47:5B:5E
+  root_ca_standby.crt: |
+    -----BEGIN CERTIFICATE-----
+    MIIBsDCCAVegAwIBAgIUL/Ed3HgywLZRr8TwMOUASh64abEwCgYIKoZIzj0EAwIw
+    NTEcMBoGA1UEAwwTUnllem9uZSBMYWJzIFJvb3QgQjEVMBMGA1UECgwMUnllem9u
+    ZSBMYWJzMB4XDTI2MTEyOTA2NDI0MFoXDTM2MTEyNjA2NDI0MFowNTEcMBoGA1UE
+    AwwTUnllem9uZSBMYWJzIFJvb3QgQjEVMBMGA1UECgwMUnllem9uZSBMYWJzMFkw
+    EwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEz935+79AujRz6whzUaJsEAJCfmtUa+rv
+    h+XM6S8dw13HYr6R4V3zmq4oPugnvhSawjDq2YdhV2WjHoM9pO9RFKNFMEMwEgYD
+    VR0TAQH/BAgwBgEB/wIBATAOBgNVHQ8BAf8EBAMCAQYwHQYDVR0OBBYEFIXYnBwK
+    d0UP/ULdvVes8jfNd1RfMAoGCCqGSM49BAMCA0cAMEQCIFefMKzZ/cgM0nKIKkGU
+    iImAyDfbX6rybTcDaGBd/aIxAiA7u+AnGLaSpIDjQlge2pvoLa02wisbCvu1y0fl
+    D8pw6A==
+    -----END CERTIFICATE-----
+  # INTERMEDIATE (online, 1 y, maxPathLen 0); its private key comes from Barbican.
+  # SHA-256 68:0E:F0:91:6C:6A:B2:0C:41:47:0B:8D:64:82:FA:1C:08:44:0A:D6:F6:82:FC:4B:A5:99:C7:5E:CE:45:13:C2
+  # Signed by root A 2026-11-29, valid to 2027-11-29 (rotate before then, CA-R8).
+  intermediate_ca.crt: |
+    -----BEGIN CERTIFICATE-----
+    MIIB1zCCAX2gAwIBAgIQd4eCI9OTKxJvVw06ytehkjAKBggqhkjOPQQDAjA1MRww
+    GgYDVQQDDBNSeWV6b25lIExhYnMgUm9vdCBBMRUwEwYDVQQKDAxSeWV6b25lIExh
+    YnMwHhcNMjYxMTI5MTk1ODIzWhcNMjcxMTI5MTk1ODIzWjA+MSUwIwYDVQQDDBxS
+    eWV6b25lIExhYnMgSW50ZXJtZWRpYXRlIENBMRUwEwYDVQQKDAxSeWV6b25lIExh
+    YnMwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARf1XizZJ1mJ7In/jOZYaGicLcH
+    EWqRasaUn2WoDOkmqaP/C3p8/RKfxGfNiE3Kht1XTNnrhNrP/jYHnt58MaHZo2Yw
+    ZDASBgNVHRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwIBBjAdBgNVHQ4EFgQU
+    PMKksCekgvbtMm4grF0yqIItbi4wHwYDVR0jBBgwFoAU3SsLUTtAOAZ5sKiCgwkY
+    cHNjGH8wCgYIKoZIzj0EAwIDSAAwRQIgDxEJ/nNaGvDnMZaUSq5GP5HGBhD/ReeF
+    XvKH8R4AAEwCIQCnZnusNCmfYkDlyocPVPBYerTxGExBuxL9Ja2cqhT1FQ==
+    -----END CERTIFICATE-----
+  # SSH CA public keys, published for sshd TrustedUserCAKeys and @cert-authority (CA-R9).
+  ssh_user_ca_key.pub: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIKNPc9HbUq40LN0VEOb4l1tCrIlnqxUhjrEOo68JQbw ryezone-ssh-user-ca\n"
+  ssh_host_ca_key.pub: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHMN/advHnWwxHwZlIgHW0cQgKMcVVrhc0ZknNN78EId ryezone-ssh-host-ca\n"

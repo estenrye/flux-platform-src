@@ -1,0 +1,17 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: step-ca-db-backup
+  namespace: step-ca
+spec:
+  # 03:00 UTC, first in the stagger: keycloak-db 03:15, openbao-db 03:30,
+  # grafana-db 03:45, gitea-db 04:00, harbor-db 04:15, ntfy-db 04:30.
+  schedule: "0 0 3 * * *"
+  backupOwnerReference: self
+  cluster:
+    name: step-ca-db
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
+  target: primary
+  immediate: true
