@@ -108,15 +108,19 @@ inject:
                   # spiffe://agents.rye.ninja/scotty/<consumer>, CN scotty-<consumer>, no DNS,
                   # IP or email SANs, clientAuth only, and the OIDC user's email is never copied.
                   # Verified by tests/step-ca/test-provisioner-templates.sh.
+                  # The OIDC provisioner adds the logged-in user's email to .SANs before the template runs
+                  # (found live 2026-11-30: "exactly one URI SAN is required" for a CSR with one URI SAN).
+                  # Email SANs are dropped here, never emitted; any other non-URI SAN is refused.
                   template: |
-                    {{- if ne (len .SANs) 1 }}{{ fail "exactly one URI SAN is required" }}{{ end }}
-                    {{- $san := index .SANs 0 }}
-                    {{- if ne $san.Type "uri" }}{{ fail "only a URI SAN is allowed" }}{{ end }}
+                    {{- $uris := list }}
+                    {{- range .SANs }}{{- if eq .Type "uri" }}{{ $uris = append $uris . }}{{- else if ne .Type "email" }}{{ fail "only a URI SAN is allowed" }}{{ end }}{{- end }}
+                    {{- if ne (len $uris) 1 }}{{ fail "exactly one URI SAN is required" }}{{ end }}
+                    {{- $san := index $uris 0 }}
                     {{- if not (regexMatch "^spiffe://agents[.]rye[.]ninja/scotty/(applier|runtime)$" $san.Value) }}{{ fail "URI SAN outside spiffe://agents.rye.ninja/scotty/" }}{{ end }}
                     {{- if not (regexMatch "^scotty-(applier|runtime)$" .Subject.CommonName) }}{{ fail "CN must be scotty-<consumer>" }}{{ end }}
                     {
                       "subject": {"commonName": {{ toJson .Subject.CommonName }}},
-                      "sans": {{ toJson .SANs }},
+                      "sans": {{ toJson $uris }},
                       "keyUsage": ["digitalSignature"],
                       "extKeyUsage": ["clientAuth"],
                       "basicConstraints": {"isCA": false}
