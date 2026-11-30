@@ -13,10 +13,18 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 VALUES=applications/step-ca/base/values.yaml
-W=$(mktemp -d); trap 'kill "${CAPID:-0}" 2>/dev/null || true; rm -rf "$W"' EXIT
+W=$(mktemp -d); # CAPID is unset until step-ca starts; an unguarded `kill ${CAPID:-0}` would signal the whole process group.
+trap '[ -z "${CAPID:-}" ] || kill "$CAPID" 2>/dev/null || true; rm -rf "$W"' EXIT
 export STEPPATH=$W/sp; mkdir -p "$STEPPATH"/{certs,secrets,config}
 PORT=${PORT:-19443}
 fail() { echo "FAIL: $*" >&2; exit 1; }
+
+# --- static check: step-ca identifies an OIDC provisioner by issuer + client ID and will not start with
+# two that share both ("cannot add multiple provisioners with the same id", found live 2026-11-29).
+# The OIDC provisioners are swapped for JWK ones below, so this has to be checked on values.yaml itself.
+dups=$(yq '[.inject.config.files."ca.json".authority.provisioners[] | select(.type == "OIDC") | .configurationEndpoint + " " + .clientID] | group_by(.) | map(select(length > 1)) | length' "$VALUES")
+[ "$dups" = "0" ] || fail "two OIDC provisioners in values.yaml share a configurationEndpoint and clientID"
+echo "ok   no two OIDC provisioners share an issuer and client ID"
 
 # --- PKI + keys ---------------------------------------------------------------------------
 step certificate create "Test Root" "$STEPPATH/certs/root_ca.crt" "$STEPPATH/secrets/root_ca_key" --profile root-ca --kty EC --curve P-256 --no-password --insecure >/dev/null 2>&1

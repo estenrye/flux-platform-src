@@ -166,7 +166,7 @@ inject:
             # --- human-esten: esten's own SSH user certs, principal esten only (OB-D21). ---
             - type: OIDC
               name: human-esten
-              clientID: step-ca
+              clientID: step-ca-human
               clientSecret: ""
               configurationEndpoint: http://keycloak-http.keycloak.svc.cluster.local/realms/ryezone-labs/.well-known/openid-configuration
               groups:
