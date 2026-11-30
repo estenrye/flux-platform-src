@@ -169,6 +169,13 @@ Generate the CSR on the client with exactly one URI SAN and the CN the template 
 `<issuer>#<sub>`; CN = token subject). The template reads the CSR from `.Insecure.CR` instead. step-ca logs the
 whole token (`ott`) on a failed request: trim that field before pasting logs anywhere.
 
+**SSH host certs do not come from an OIDC provisioner.** step-ca's OIDC provisioners issue SSH user certs only
+(`ssh certificate type does not match - got host, want user`), so CA-R9's "agent-<name> issues host certs" is
+implemented on `agent-scotty-ssh` (X5C): a lab host swaps its X.509 client cert for a host cert
+(`step ssh certificate --host --sign --provisioner agent-scotty-ssh --x5c-cert ... --x5c-key ...`), principals short
+name and FQDN in `lab.rye.local` (or `pcd-lab-manager`), no IPs, no `root`, 30 d, and renews it with
+`step ssh renew` (the `sshpop` provisioner). Scotty's spec should say so.
+
 ## Operations
 
 - **Rotate the Keystone credential** yearly: create the new one, update the 1Password item, restart the

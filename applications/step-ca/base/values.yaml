@@ -127,22 +127,10 @@ inject:
                       "extKeyUsage": ["clientAuth"],
                       "basicConstraints": {"isCA": false}
                     }
-                ssh:
-                  # SSH HOST certs only, for Scotty's lab hosts (CA-R9, OB-D21): short name + FQDN
-                  # principals, no IP principals, 30 d, renewed with `step ssh renew`. Enforced in
-                  # the template, because step-ca's `policy` blocks did not restrict principals
-                  # in the offline test (tests/step-ca/test-provisioner-templates.sh).
-                  template: |
-                    {{- if ne .Type "host" }}{{ fail "agent-scotty issues SSH host certificates only" }}{{ end }}
-                    {{- range .Principals }}{{- if not (regexMatch "^([a-z0-9-]+([.]lab[.]rye[.]local)?|pcd-lab-manager([.]rye[.]ninja)?)$" .) }}{{ fail "host principal outside the lab domain" }}{{ end }}{{- end }}
-                    {
-                      "type": {{ toJson .Type }},
-                      "keyId": {{ toJson .KeyID }},
-                      "principals": {{ toJson .Principals }},
-                      "extensions": {}
-                    }
-            # --- agent-scotty-ssh: Scotty's consumers swap their X.509 client cert for an SSH
-            # USER cert (CA-R9, OB-D21). X5C trusts only this CA's online intermediate. ---
+            # --- agent-scotty-ssh: Scotty's consumers swap their X.509 client cert for an SSH USER cert
+            # (CA-R9, OB-D21), and Scotty's lab hosts swap it for an SSH HOST cert. X5C trusts only this CA's
+            # online intermediate. Host certs are issued here, not by agent-scotty: step-ca's OIDC
+            # provisioners can only issue SSH user certs (found live 2026-11-30; CA-R9 assumed otherwise). ---
             - type: X5C
               name: agent-scotty-ssh
               roots: INTERMEDIATE_PLACEHOLDER
@@ -151,11 +139,26 @@ inject:
                 minUserSSHCertDuration: 5m
                 defaultUserSSHCertDuration: 1h
                 maxUserSSHCertDuration: 16h
+                minHostSSHCertDuration: 5m
+                defaultHostSSHCertDuration: 720h
+                maxHostSSHCertDuration: 720h
                 allowRenewalAfterExpiry: false
               options:
                 ssh:
+                  # User certs: principal scotty or lab-apply, with per-principal options. Host certs: short
+                  # name + FQDN principals in the lab domain (or pcd-lab-manager), no IPs, no root, no
+                  # extensions. Verified by tests/step-ca/test-provisioner-templates.sh.
                   template: |
-                    {{- if ne .Type "user" }}{{ fail "agent-scotty-ssh issues SSH user certificates only" }}{{ end }}
+                    {{- if eq .Type "host" }}
+                    {{- if eq (len .Principals) 0 }}{{ fail "at least one host principal is required" }}{{ end }}
+                    {{- range .Principals }}{{- if or (eq . "root") (not (regexMatch "^([a-z0-9-]+([.]lab[.]rye[.]local)?|pcd-lab-manager([.]rye[.]ninja)?)$" .)) }}{{ fail "host principal outside the lab domain" }}{{ end }}{{- end }}
+                    {
+                      "type": {{ toJson .Type }},
+                      "keyId": {{ toJson .KeyID }},
+                      "principals": {{ toJson .Principals }},
+                      "extensions": {}
+                    }
+                    {{- else }}
                     {{- if ne (len .Principals) 1 }}{{ fail "exactly one principal is required" }}{{ end }}
                     {{- if not (regexMatch "^(scotty|lab-apply)$" (index .Principals 0)) }}{{ fail "principal must be scotty or lab-apply" }}{{ end }}
                     {
@@ -169,6 +172,10 @@ inject:
                       "extensions": {"permit-pty": ""}
                       {{- end }}
                     }
+                    {{- end }}
+            # --- sshpop: lets a host renew or rekey its own SSH cert with `step ssh renew` / `rekey`. ---
+            - type: SSHPOP
+              name: sshpop
             # --- human-esten: esten's own SSH user certs, principal esten only (OB-D21). ---
             - type: OIDC
               name: human-esten

@@ -139,4 +139,25 @@ grep -q "source-address" "$W/L-lab-apply" || fail "lab-apply cert lacks source-a
 grep -q "permit-pty" "$W/L-scotty" || fail "scotty cert should allow a pty"
 ! grep -q "source-address" "$W/L-scotty" || fail "scotty cert must not carry lab-apply's source-address"
 echo "ok   ssh: principals {scotty, lab-apply}; lab-apply pinned + no pty/forwarding; scotty pty only"
+# --- SSH HOST certs (CA-R9, CA-AT10) ---------------------------------------------------------------------
+# step-ca's OIDC provisioners issue SSH USER certs only ("ssh certificate type does not match - got host, want
+# user", found live 2026-11-30), so the lab's host certs come from the X5C provisioner: a host swaps its X.509
+# client cert for a host cert, and renews it with `step ssh renew` (SSHPOP provisioner).
+host_cert() { # name principal... -> exit 0 if issued
+  local n=$1; shift; local pa=() p
+  for p in "$@"; do pa+=(--principal "$p"); done
+  rm -f "$W/$n" "$W/$n.pub" "$W/$n-cert.pub"; ssh-keygen -q -t ed25519 -N '' -f "$W/$n"
+  step ssh certificate --host --sign --provisioner agent-scotty-ssh --x5c-cert "$W/applier.crt" --x5c-key "$W/applier.key" \
+    "${pa[@]}" --force --no-password --insecure testhost.lab.rye.local "$W/$n.pub" >"$W/$n.out" 2>&1
+}
+host_cert host-ok testhost testhost.lab.rye.local || { strip <"$W/host-ok.out" >&2; fail "SSH host cert for the lab domain refused"; }
+ssh-keygen -L -f "$W/host-ok-cert.pub" > "$W/L-host"
+grep -q "host certificate" "$W/L-host" || fail "not a host certificate"
+! grep -Eq "permit-|source-address" "$W/L-host" || fail "host cert must carry no user extensions or options"
+echo "ok   ssh host cert: short name + FQDN, no extensions"
+host_cert host-root root && fail "host principal root must be refused"; echo "deny ssh host principal root"
+host_cert host-ip 10.0.0.1 && fail "host IP principal must be refused"; echo "deny ssh host principal IP"
+host_cert host-other testhost.example.com && fail "host principal outside the lab domain must be refused"; echo "deny ssh host principal outside the lab domain"
+step ssh renew --force "$W/host-ok-cert.pub" "$W/host-ok" >"$W/renew.out" 2>&1 || { strip <"$W/renew.out" >&2; fail "step ssh renew failed"; }
+echo "ok   step ssh renew"
 echo "ALL PASSED"
