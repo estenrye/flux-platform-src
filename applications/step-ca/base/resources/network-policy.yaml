@@ -46,10 +46,13 @@ spec:
         - protocol: TCP
           port: 8080
     # The init container reaches Keystone and Barbican on pcd.rye.ninja:443. The nodes are
-    # IPv6-only, so that is the NAT64 prefix (as Gitea's mirror egress).
+    # IPv6-only and pcd.rye.ninja is a private IPv4 (10.45.45.45), which the well-known NAT64 prefix
+    # 64:ff9b::/96 cannot carry (RFC 6052). Cluster DNS answers with a static AAAA inside the
+    # network-specific prefix fd97:45c2:b3a1:64:65::/96 instead (ADR 0023, 2026-09-28 amendment);
+    # allow that, not 64:ff9b::/96 (found live 2026-11-29: the init container timed out on the WKP rule).
     - to:
         - ipBlock:
-            cidr: 64:ff9b::/96
+            cidr: fd97:45c2:b3a1:64:65::/96
       ports:
         - protocol: TCP
           port: 443

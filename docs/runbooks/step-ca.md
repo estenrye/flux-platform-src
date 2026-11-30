@@ -152,7 +152,7 @@ no more). Requirements: `pcd-lab-manager/docs/superpowers/specs/2026-11-17-openb
 ## Not done / open
 
 - Spec §20 assumes one root: Scotty's side must accept a two-root trust bundle. Open until agreed.
-- chainsaw suites for CA-AT1–AT8, AT10; the Gateway passthrough and NAT64 egress are unverified live.
+- chainsaw suites for CA-AT1–AT8, AT10; the Gateway passthrough is unverified live. Pod egress to `pcd.rye.ninja` goes through the network-specific NAT64 prefix `fd97:45c2:b3a1:64:65::/96` (ADR 0023), not `64:ff9b::/96`.
 - The OIDC provisioner against in-cluster Keycloak is unverified (the offline test uses JWK stand-ins).
 - Restore drill rounds 1 and 2 (step 2) are not run. The Secret roll for the drill ServiceAccount follows the go-live merge.
 - DNS and exposure (step 6) and the acceptance suites (step 7) follow the go-live merge; until DNS exists nothing reaches the CA.

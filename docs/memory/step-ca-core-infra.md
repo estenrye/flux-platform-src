@@ -52,7 +52,7 @@ placeholder for Scotty's Phase 5 spec; until set, `lab-apply` SSH certs cannot l
 minted fresh, so anything still pinning the old fingerprint must re-bootstrap.
 
 Template/policy findings: [[step-ca-template-name-enforcement]]. Still unverified live: TLSRoute passthrough on
-`external-dedicated` (V4), pods reaching `pcd.rye.ninja` through NAT64, OIDC provisioner against in-cluster Keycloak.
+`external-dedicated` (V4), OIDC provisioner against in-cluster Keycloak.
 
 **Rollout 2026-11-29 (PR #380 + render #259 merged):** `step-ca-db` runs 3/3, archiving `True`, manual backup
 `step-ca-db-manual-20261129` completed, Keycloak config Job ran clean. Fixes on the way: the bucket hook failed once
@@ -61,3 +61,8 @@ deleted and the filers restarted (STS signing key rotated, no visible harm). Go-
 the app, adds the `step-ca-db-drill` trust statement and `tests/step-ca/restore-drill.cluster.yaml`. Drill plan is in
 the runbook (round 1 mechanics, round 2 CA-AT8 after acceptance). Cluster access: [[reference-kubeconfig]] is in the
 user memory, `KUBECONFIG=~/.kube/kubeconfig`.
+
+**NAT64 for Barbican (found 2026-11-29):** `pcd.rye.ninja` is private IPv4 `10.45.45.45`, so pods reach it through the
+network-specific prefix `fd97:45c2:b3a1:64:65::/96` (static AAAA in cluster DNS, ADR 0023 amendment), not
+`64:ff9b::/96`. The step-ca NetworkPolicy allowed the wrong prefix in PR 1; fixed in the egress PR. The PodSecurity
+fix (`seccompProfile: RuntimeDefault`) works: the step-ca image runs on core-infra.
