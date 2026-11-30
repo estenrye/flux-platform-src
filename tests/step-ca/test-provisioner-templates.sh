@@ -80,6 +80,9 @@ URI=spiffe://agents.rye.ninja/scotty
 # --- X.509 identity rule (CA-AT2, CA-AT3) -----------------------------------------------------------
 expect_ok   applier agent-scotty scotty-applier "$URI/applier"
 expect_ok   runtime agent-scotty scotty-runtime "$URI/runtime"
+# The live OIDC provisioner adds the user's email to the SANs; the template must drop it, not refuse (found live 2026-11-30).
+expect_ok   email-san agent-scotty scotty-applier "$URI/applier" esten@example.com
+step certificate inspect "$W/email-san.crt" --format json | grep -qi 'esten@example.com' && fail "email SAN leaked into the certificate"
 expect_deny other-agent agent-scotty scotty-applier spiffe://agents.rye.ninja/evil/applier
 expect_deny unknown-consumer agent-scotty scotty-applier "$URI/admin"
 expect_deny trailing-path agent-scotty scotty-applier "$URI/applier/x"
