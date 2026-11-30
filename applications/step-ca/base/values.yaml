@@ -165,8 +165,11 @@ inject:
                       "type": {{ toJson .Type }},
                       "keyId": {{ toJson .KeyID }},
                       "principals": {{ toJson .Principals }},
+                      {{- /* source-address = applier-01's reserved addresses on libvirt's default network: keep in step
+                           with lab_apply_from in pcd-lab-manager/ansible/roles/lab_apply/defaults/main.yml (the
+                           authorized_keys from= it replaces). */ -}}
                       {{- if has "lab-apply" .Principals }}
-                      "criticalOptions": {"source-address": "REPLACE_LAB_APPLY_SOURCE_ADDRESSES"},
+                      "criticalOptions": {"source-address": "192.168.122.10/32,fdcf:d107:898e:122::10/128"},
                       "extensions": {}
                       {{- else }}
                       "extensions": {"permit-pty": ""}
