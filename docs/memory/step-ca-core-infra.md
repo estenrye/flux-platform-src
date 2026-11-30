@@ -37,7 +37,7 @@ and copied off the ISO. Intermediate (`CN=Ryezone Labs Intermediate CA`, SHA-256
 Barbican (project `step-ca`, user `step-ca-admin`); UUIDs and public material are in the repo. The Keystone
 application credential (`--role member`; `reader` alone gives 403) passes the probe (3 payloads 200, metadata
 and list 401); 1Password item `step-ca-barbican-credential` fields `username` and `credential`. Still to do:
-go-live PR (wire the app, `REPLACE_LAB_APPLY_SOURCE_ADDRESSES`), DNS and exposure, acceptance tests, store tokens
+go-live PR (wire the app), DNS and exposure, acceptance tests, store tokens
 A and B apart, Scotty's two-root agreement. `private-key-explore.sh` on the Ventoy stick holds a literal PIN. Details that worked: the ISO used `openssl req -x509 -provider pkcs11` with a short key URI
 (`token=…;id=%02;type=private?pin-value=…`), `pkcs11-tool -l` needs a TTY for the PIN, and `nitropy … admin-auth`
 takes the admin key as 48 hex digits (3DES default) as an argument.
@@ -45,8 +45,8 @@ takes the admin key as 48 hex digits (3DES default) as an argument.
 **Held until the human steps in the runbook:** the offline root ceremony (two NK3 roots, see above),
 the PCD tenant + Barbican secrets + application credential ([[pcd-barbican-access-rules]]), the 1Password
 item `step-ca-barbican-credential`, and filling `resources/pki.configmap.yaml` and the Barbican ids. The pod
-fails closed on placeholders. `REPLACE_LAB_APPLY_SOURCE_ADDRESSES` in the `agent-scotty-ssh` template is a
-placeholder for Scotty's Phase 5 spec; until set, `lab-apply` SSH certs cannot log in.
+fails closed on placeholders. The `lab-apply` `source-address` in the `agent-scotty-ssh` template was a placeholder; since
+2026-11-30 it is `192.168.122.10/32,fdcf:d107:898e:122::10/128` (applier-01, same as `lab_apply_from` in pcd-lab-manager).
 
 **Old root `6cdc50de…` (controlplane, see [[step-ca-connectivity-validation]]) is retired**; the new root is
 minted fresh, so anything still pinning the old fingerprint must re-bootstrap.

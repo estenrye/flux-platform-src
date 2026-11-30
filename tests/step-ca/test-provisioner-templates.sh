@@ -133,7 +133,8 @@ for pr in scotty lab-apply; do
 done
 ssh_cert root k-root >/dev/null && fail "principal root must be refused"; echo "deny ssh principal root"
 ssh_cert esten k-esten >/dev/null && fail "principal esten must be refused for agent-scotty-ssh"; echo "deny ssh principal esten via agent-scotty-ssh"
-grep -q "source-address" "$W/L-lab-apply" || fail "lab-apply cert lacks source-address"
+grep -q "source-address *192.168.122.10/32,fdcf:d107:898e:122::10/128$" "$W/L-lab-apply" || fail "lab-apply cert must pin source-address to applier-01's reserved addresses"
+! grep -rq "REPLACE_" "$VALUES" || fail "values.yaml still has a REPLACE_ placeholder"
 ! grep -q "permit-pty" "$W/L-lab-apply" || fail "lab-apply cert must not allow a pty"
 ! grep -Eq "permit-(port|agent|X11)-forwarding" "$W/L-lab-apply" || fail "lab-apply cert must not allow forwarding"
 grep -q "permit-pty" "$W/L-scotty" || fail "scotty cert should allow a pty"

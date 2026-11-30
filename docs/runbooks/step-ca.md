@@ -131,9 +131,10 @@ no more). Requirements: `pcd-lab-manager/docs/superpowers/specs/2026-11-17-openb
       `credential` (the secret)). Track a yearly rotation issue. **Never** store any of this in OpenBao.
 5. **Fill the repo and wire the app (go-live PR):** `resources/pki.configmap.yaml` (root A, root B and intermediate PEMs, the two SSH CA
    public keys: done 2026-11-29), `resources/key-fetch.configmap.yaml` (the three UUIDs), `defaults.json` `fingerprint` (root A),
-   `REPLACE_LAB_APPLY_SOURCE_ADDRESSES` if the lab SSH spec is ready (**still a placeholder**: until set, `lab-apply`
-   SSH certs carry a `source-address` nothing matches, so they cannot log in); `applications/step-ca/base` is
-   uncommented in `clusters/core-infra/kustomization.yaml` by the go-live PR.
+   the `lab-apply` `source-address` (`192.168.122.10/32,fdcf:d107:898e:122::10/128`, applier-01's reserved addresses,
+   the same as `lab_apply_from` in `pcd-lab-manager/ansible/roles/lab_apply/defaults/main.yml`; set 2026-11-30, keep
+   the two in step); `applications/step-ca/base` is uncommented in `clusters/core-infra/kustomization.yaml` by the
+   go-live PR.
 6. **DNS and exposure (done 2026-11-30):** `ca.rye.ninja` has an AAAA record for `step-ca-gateway`'s address
    (IPv6 only). Verified from outside: TLS passthrough on `external-dedicated` serves step-ca's own certificate,
    `/health`, `/root/<fp>` (200 for roots A and B, 404 for a wrong fingerprint or the intermediate's), `/roots.pem`
@@ -195,6 +196,7 @@ name and FQDN in `lab.rye.local` (or `pcd-lab-manager`), no IPs, no `root`, 30 d
 - AT3 (live), AT10, and AT6/AT7 (OpenBao); chainsaw suites are not written (the checks above were run by hand).
 - Real Keycloak login is verified for `agent-scotty` (client `step-ca`) only; `human-esten` (client `step-ca-human`)
   and the SSH templates under real OIDC are unverified (AT10).
-- `REPLACE_LAB_APPLY_SOURCE_ADDRESSES` waits on Scotty's Phase 5 spec (applier-01's reserved address).
+- The `lab-apply` `source-address` is set to applier-01's reserved addresses; unverified end to end: the address `sshd`
+  on the gateway sees must be the applier's own (a NAT in between would make every `lab-apply` login fail).
 - OpenBao (`bao.rye.ninja`), its database, auto-unseal and the `agents/` mount are PR 3.
 - Helm's `step-certificates-test-connection` pod is recreated by Flux and sits in `Error`; harmless.
