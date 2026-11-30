@@ -108,19 +108,21 @@ inject:
                   # spiffe://agents.rye.ninja/scotty/<consumer>, CN scotty-<consumer>, no DNS,
                   # IP or email SANs, clientAuth only, and the OIDC user's email is never copied.
                   # Verified by tests/step-ca/test-provisioner-templates.sh.
-                  # The OIDC provisioner adds the logged-in user's email to .SANs before the template runs
-                  # (found live 2026-11-30: "exactly one URI SAN is required" for a CSR with one URI SAN).
-                  # Email SANs are dropped here, never emitted; any other non-URI SAN is refused.
+                  # The OIDC provisioner REPLACES .SANs and .Subject.CommonName with the login's identity
+                  # (SANs = the user's email + "<issuer>#<sub>", CN = the token subject); the CSR's own
+                  # names are only in .Insecure.CR (found live 2026-11-30, reproduced with a local
+                  # OIDC issuer in the offline test). The CA has verified the CSR signature, and this
+                  # template validates its names, then emits exactly the CSR's URI SAN and CN.
                   template: |
-                    {{- $uris := list }}
-                    {{- range .SANs }}{{- if eq .Type "uri" }}{{ $uris = append $uris . }}{{- else if ne .Type "email" }}{{ fail "only a URI SAN is allowed" }}{{ end }}{{- end }}
-                    {{- if ne (len $uris) 1 }}{{ fail "exactly one URI SAN is required" }}{{ end }}
-                    {{- $san := index $uris 0 }}
-                    {{- if not (regexMatch "^spiffe://agents[.]rye[.]ninja/scotty/(applier|runtime)$" $san.Value) }}{{ fail "URI SAN outside spiffe://agents.rye.ninja/scotty/" }}{{ end }}
-                    {{- if not (regexMatch "^scotty-(applier|runtime)$" .Subject.CommonName) }}{{ fail "CN must be scotty-<consumer>" }}{{ end }}
+                    {{- $cr := .Insecure.CR }}
+                    {{- if or (gt (len $cr.DNSNames) 0) (gt (len $cr.IPAddresses) 0) (gt (len $cr.EmailAddresses) 0) }}{{ fail "only a URI SAN is allowed" }}{{ end }}
+                    {{- if ne (len $cr.URIs) 1 }}{{ fail "exactly one URI SAN is required" }}{{ end }}
+                    {{- $uri := (index $cr.URIs 0).String }}
+                    {{- if not (regexMatch "^spiffe://agents[.]rye[.]ninja/scotty/(applier|runtime)$" $uri) }}{{ fail "URI SAN outside spiffe://agents.rye.ninja/scotty/" }}{{ end }}
+                    {{- if not (regexMatch "^scotty-(applier|runtime)$" $cr.Subject.CommonName) }}{{ fail "CN must be scotty-<consumer>" }}{{ end }}
                     {
-                      "subject": {"commonName": {{ toJson .Subject.CommonName }}},
-                      "sans": {{ toJson $uris }},
+                      "subject": {"commonName": {{ toJson $cr.Subject.CommonName }}},
+                      "sans": [{"type": "uri", "value": {{ toJson $uri }}}],
                       "keyUsage": ["digitalSignature"],
                       "extKeyUsage": ["clientAuth"],
                       "basicConstraints": {"isCA": false}
