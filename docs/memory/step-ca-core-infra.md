@@ -66,3 +66,12 @@ user memory, `KUBECONFIG=~/.kube/kubeconfig`.
 network-specific prefix `fd97:45c2:b3a1:64:65::/96` (static AAAA in cluster DNS, ADR 0023 amendment), not
 `64:ff9b::/96`. The step-ca NetworkPolicy allowed the wrong prefix in PR 1; fixed in the egress PR. The PodSecurity
 fix (`seccompProfile: RuntimeDefault`) works: the step-ca image runs on core-infra.
+
+**Live acceptance 2026-11-30:** DNS fixed (AAAA only); passthrough verified; clients use `https://ca.rye.ninja`, no
+port (9000 is the container port). AT1, AT2, AT4, AT5 and AT8 (drill round 2: live and restored counts equal, 3 revoked
+serials same md5) pass; AT3 live, AT10 and AT6/AT7 remain. Two template bugs only a real OIDC login showed
+(#385, #386): an OIDC provisioner replaces `.SANs`/`.Subject.CommonName` with the login's identity, so the
+`agent-scotty` template reads `.Insecure.CR`; the offline test now keeps OIDC against a fake local issuer.
+Off-cluster `step ca token` fails (in-cluster `configurationEndpoint`; pods cannot reach `id.rye.ninja`): use
+`step oauth` plus `step ca sign --token` (runbook). OIDC tokens are single use; step-ca logs the whole `ott` on a
+failed request. The drill needs `pg_switch_wal()` and an `Archived WAL file` first. See [[step-ca-template-name-enforcement]].

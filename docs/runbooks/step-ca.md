@@ -80,6 +80,12 @@ no more). Requirements: `pcd-lab-manager/docs/superpowers/specs/2026-11-17-openb
      present in the scratch database (`select count(*)` on the step-ca tables, live against drill). Revocations
      after the restore point are re-applied from the revocation log (CA-R12). This round gates handing the CA to
      Scotty (spec §20: CA-AT1-AT8 and AT10 pass before OpenBao consumption).
+   - **Results.** Round 1 (2026-11-30): healthy in about 4 minutes, schema equal to live, trust statement works
+     (data not compared; the database was empty). **Round 2 (2026-11-30, CA-AT8 passed):** live held 5 issued and 3
+     revoked certificates, 6 `used_ott`, 1 CRL row (from AT2, AT4, AT5); `pg_switch_wal()` and a wait for `Archived
+     WAL file`; restore healthy in 5 min 10 s; every non-empty table's count equal and the revoked serials' md5
+     equal. Compare with a per-table `count(*)` via `query_to_xml` in both databases. Anything revoked after the
+     last archived WAL must be re-applied from the revocation log (CA-R12).
 3. **Root ceremony (esten, physical, offline; done 2026-11-28/29, the commands below worked as written):** two
    Nitrokey 3A Minis (firmware 1.9.1), one per root, one at a time on an offline Rocky live ISO with `opensc`,
    `pynitrokey[pcsc]` (`nitropy`) and `step-kms-plugin` installed beforehand (a reboot loses them; stage the
@@ -128,13 +134,40 @@ no more). Requirements: `pcd-lab-manager/docs/superpowers/specs/2026-11-17-openb
    `REPLACE_LAB_APPLY_SOURCE_ADDRESSES` if the lab SSH spec is ready (**still a placeholder**: until set, `lab-apply`
    SSH certs carry a `source-address` nothing matches, so they cannot log in); `applications/step-ca/base` is
    uncommented in `clusters/core-infra/kustomization.yaml` by the go-live PR.
-6. **DNS and exposure:** `ca.rye.ninja` to `step-ca-gateway`'s address (external-dns / UniFi LAN record, as for
-   Harbor). Verify the Gateway accepts a `TLSRoute` on `external-dedicated` (V4) and that the proxy reaches
-   `step-certificates:9000` (post-DNAT port rules). UniFi zone rules for the gateway host and `fw-01`'s transit
+6. **DNS and exposure (done 2026-11-30):** `ca.rye.ninja` has an AAAA record for `step-ca-gateway`'s address
+   (IPv6 only). Verified from outside: TLS passthrough on `external-dedicated` serves step-ca's own certificate,
+   `/health`, `/root/<fp>` (200 for roots A and B, 404 for a wrong fingerprint or the intermediate's), `/roots.pem`
+   (two roots) and `/1.0/crl` (HTTP and HTTPS). **Clients use `https://ca.rye.ninja` with no port.** Port 9000 is
+   only the container's listen port (the Service maps 443 to 9000); the startup log line "primary server URL
+   is https://ca.rye.ninja:9000" is cosmetic. UniFi zone rules for the gateway host and `fw-01`'s transit
    address are esten's (CA-R10).
-7. **Acceptance:** CA-AT1–AT8 and AT10 (chainsaw suites under `tests/step-ca/`, still to write; AT9 is Scotty's),
-   with the throwaway agent `agent-test`. Then post root and intermediate PEMs and fingerprints, and the SSH CA
-   public keys, as a comment on the trust-material issue in `esten/pcd-lab-manager` (spec §20.3).
+7. **Acceptance (2026-11-30, by hand from a Mac; no chainsaw suites yet):**
+   AT1 pass. AT2 pass (CN, one URI SAN, clientAuth only, 30 d, chain verifies, no email SAN). AT4 pass (renew before
+   expiry; a 5-minute cert refused after `notAfter`). AT5 pass (`step ca revoke --cert --key`, renew refused,
+   serial in `/1.0/crl`). AT8 pass (drill round 2). **Still to run:** AT3 live (more than 30 d; a non-admin
+   Keycloak login), AT10 (SSH, throwaway `sshd`), AT6 and AT7 (need OpenBao). There is no `agent-test`
+   provisioner: AT2 to AT5 ran on `agent-scotty` with consumer `applier`, and the certificates were revoked or
+   expired. Each login-bound token is single use, so every issuance and every refusal needs its own login. After AT3
+   and AT10, post root and intermediate PEMs and fingerprints, and the SSH CA public keys, as a comment on the
+   trust-material issue in `esten/pcd-lab-manager` (spec §20.3).
+
+## Getting a first certificate from outside the cluster
+
+`step ca token` does not work off-cluster: the OIDC provisioners' `configurationEndpoint` is the in-cluster
+Keycloak service (pods cannot reach `id.rye.ninja`, the hairpin), and the CLI reads that URL. Log in with
+`step oauth` against the public issuer and pass the ID token to `step ca sign`:
+
+```
+step oauth --oidc --provider https://id.rye.ninja/realms/ryezone-labs/.well-known/openid-configuration \
+  --client-id step-ca --listen 127.0.0.1:10000 --bare > idtoken      # client step-ca-human for human-esten
+step ca sign csr.pem leaf.crt --token "$(cat idtoken)" --provisioner agent-scotty \
+  --ca-url https://ca.rye.ninja --root rootA.crt --not-after 720h
+```
+
+Generate the CSR on the client with exactly one URI SAN and the CN the template allows. The OIDC provisioner
+**replaces** `.SANs` and `.Subject.CommonName` in the template with the login's identity (user email and
+`<issuer>#<sub>`; CN = token subject). The template reads the CSR from `.Insecure.CR` instead. step-ca logs the
+whole token (`ott`) on a failed request: trim that field before pasting logs anywhere.
 
 ## Operations
 
@@ -152,9 +185,9 @@ no more). Requirements: `pcd-lab-manager/docs/superpowers/specs/2026-11-17-openb
 ## Not done / open
 
 - Spec §20 assumes one root: Scotty's side must accept a two-root trust bundle. Open until agreed.
-- chainsaw suites for CA-AT1–AT8, AT10; the Gateway passthrough is unverified live. Pod egress to `pcd.rye.ninja` goes through the network-specific NAT64 prefix `fd97:45c2:b3a1:64:65::/96` (ADR 0023), not `64:ff9b::/96`.
-- The OIDC provisioner against in-cluster Keycloak is unverified (the offline test uses JWK stand-ins).
-- Restore drill rounds 1 and 2 (step 2) are not run. The Secret roll for the drill ServiceAccount follows the go-live merge.
-- DNS and exposure (step 6) and the acceptance suites (step 7) follow the go-live merge; until DNS exists nothing reaches the CA.
+- AT3 (live), AT10, and AT6/AT7 (OpenBao); chainsaw suites are not written (the checks above were run by hand).
+- Real Keycloak login is verified for `agent-scotty` (client `step-ca`) only; `human-esten` (client `step-ca-human`)
+  and the SSH templates under real OIDC are unverified (AT10).
 - `REPLACE_LAB_APPLY_SOURCE_ADDRESSES` waits on Scotty's Phase 5 spec (applier-01's reserved address).
 - OpenBao (`bao.rye.ninja`), its database, auto-unseal and the `agents/` mount are PR 3.
+- Helm's `step-certificates-test-connection` pod is recreated by Flux and sits in `Error`; harmless.
