@@ -143,13 +143,21 @@ no more). Requirements: `pcd-lab-manager/docs/superpowers/specs/2026-11-17-openb
    is https://ca.rye.ninja:9000" is cosmetic. UniFi zone rules for the gateway host and `fw-01`'s transit
    address are esten's (CA-R10).
 7. **Acceptance (2026-11-30, by hand from a Mac; no chainsaw suites yet):**
-   AT1 pass. AT2 pass (CN, one URI SAN, clientAuth only, 30 d, chain verifies, no email SAN). AT4 pass (renew before
+   AT1 pass. AT2 pass (CN, one URI SAN, clientAuth only, 30 d, chain verifies, no email SAN). AT3 pass live (800 h
+   refused: "more than the authorized maximum certificate duration of 720h1m0s"; a Keycloak user outside
+   `ACL_StepCA_Admin` refused; the name cases run offline against a fake OIDC issuer). AT4 pass (renew before
    expiry; a 5-minute cert refused after `notAfter`). AT5 pass (`step ca revoke --cert --key`, renew refused,
-   serial in `/1.0/crl`). AT8 pass (drill round 2). **Still to run:** AT3 live (more than 30 d; a non-admin
-   Keycloak login), AT10 (SSH, throwaway `sshd`), AT6 and AT7 (need OpenBao). There is no `agent-test`
-   provisioner: AT2 to AT5 ran on `agent-scotty` with consumer `applier`, and the certificates were revoked or
-   expired. Each login-bound token is single use, so every issuance and every refusal needs its own login. After AT3
-   and AT10, post root and intermediate PEMs and fingerprints, and the SSH CA public keys, as a comment on the
+   serial in `/1.0/crl`). AT8 pass (drill round 2). **AT10 pass** (X5C user certs `scotty` and `lab-apply`, `root` and
+   `esten` refused; host cert with short name + FQDN, 30 d, no extensions, `root`/IP/out-of-domain refused,
+   `step ssh renew` works; `human-esten` user cert principal `esten`, pty only; a throwaway `sshd` with
+   `TrustedUserCAKeys` + `AuthorizedPrincipalsFile` accepts the user certs, a client with `@cert-authority` accepts the
+   host and refuses another host name, port forwarding is refused, the 5-minute cert is refused after expiry,
+   `lab-apply` is refused from 127.0.0.1 by `source-address`). For a throwaway `sshd` on a Mac set `StrictModes no`
+   (it rejects `/tmp`). **Still to run:** AT6 and AT7 (need OpenBao), and a real `lab-apply` login from applier-01
+   (does `sshd` see applier-01's own address?). There is no `agent-test` provisioner: AT2 to AT5 ran on
+   `agent-scotty` with consumer `applier`, and the certificates were revoked or expired. Each login-bound token is
+   single use, so every issuance and every refusal needs its own login. Post root and intermediate PEMs and
+   fingerprints, and the SSH CA public keys, as a comment on the
    trust-material issue in `esten/pcd-lab-manager` (spec §20.3).
 
 ## Getting a first certificate from outside the cluster
@@ -193,9 +201,9 @@ name and FQDN in `lab.rye.local` (or `pcd-lab-manager`), no IPs, no `root`, 30 d
 ## Not done / open
 
 - Spec §20 assumes one root: Scotty's side must accept a two-root trust bundle. Open until agreed.
-- AT3 (live), AT10, and AT6/AT7 (OpenBao); chainsaw suites are not written (the checks above were run by hand).
-- Real Keycloak login is verified for `agent-scotty` (client `step-ca`) only; `human-esten` (client `step-ca-human`)
-  and the SSH templates under real OIDC are unverified (AT10).
+- AT6 and AT7 (OpenBao); chainsaw suites are not written (the checks above were run by hand).
+- CA-R9 says `agent-<name>` (OIDC) issues host certs; step-ca's OIDC provisioners issue SSH user certs only, so host
+  certs come from `agent-scotty-ssh` (X5C) and renew through the `sshpop` provisioner. Scotty's spec must say so.
 - The `lab-apply` `source-address` is set to applier-01's reserved addresses; unverified end to end: the address `sshd`
   on the gateway sees must be the applier's own (a NAT in between would make every `lab-apply` login fail).
 - OpenBao (`bao.rye.ninja`), its database, auto-unseal and the `agents/` mount are PR 3.
