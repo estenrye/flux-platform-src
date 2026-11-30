@@ -29,3 +29,5 @@ Related: [[step-ca-core-infra]].
 identity (email + `<issuer>#<sub>`, CN = token subject), not the CSR's. Read the CSR via `.Insecure.CR` (URIs, DNSNames,
 IPAddresses, EmailAddresses, Subject.CommonName). A JWK stand-in in the offline test hid this; the test now uses OIDC against a
 local fake issuer.
+Same for SSH: `.Principals` gains the login email and `.KeyID` becomes the email; read the request from
+`.Insecure.CR.Principals`. OIDC provisioners cannot issue SSH host certs at all (X5C does; see [[step-ca-core-infra]]).
