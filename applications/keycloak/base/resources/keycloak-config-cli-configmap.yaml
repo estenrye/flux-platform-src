@@ -217,8 +217,33 @@ data:
       # the client: authorization code with PKCE S256 and a loopback redirect, so it
       # is a public client with no secret (the provisioners carry no clientSecret
       # either). Run `step ca token ... --listen 127.0.0.1:10000`.
+      # Two clients, one per OIDC provisioner: step-ca identifies an OIDC provisioner by
+      # issuer + client ID and refuses to start with two that share both ("cannot add
+      # multiple provisioners with the same id", found live 2026-11-29). `step-ca` is
+      # agent-scotty's, `step-ca-human` is human-esten's.
       - clientId: step-ca
         name: "step-ca"
+        enabled: true
+        publicClient: true
+        standardFlowEnabled: true
+        implicitFlowEnabled: false
+        directAccessGrantsEnabled: false
+        serviceAccountsEnabled: false
+        redirectUris:
+          - http://127.0.0.1:10000/*
+          - http://localhost:10000/*
+        attributes:
+          pkce.code.challenge.method: S256
+        defaultClientScopes:
+          - web-origins
+          - acr
+          - profile
+          - roles
+          - basic
+          - email
+          - groups
+      - clientId: step-ca-human
+        name: "step-ca (human SSH certificates)"
         enabled: true
         publicClient: true
         standardFlowEnabled: true

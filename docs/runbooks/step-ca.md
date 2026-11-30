@@ -10,7 +10,7 @@ no more). Requirements: `pcd-lab-manager/docs/superpowers/specs/2026-11-17-openb
 | Piece | State |
 |---|---|
 | `step-ca-db`, backups, SeaweedFS role `StepCaDbBarman`, bucket `step-ca-db-barman` | In `clusters/core-infra` |
-| Keycloak client `step-ca` (public, PKCE S256, loopback redirect) and group `ACL_StepCA_Admin` | In the realm config; re-run the config Job |
+| Keycloak clients `step-ca` (agent-scotty) and `step-ca-human` (human-esten), one per OIDC provisioner because step-ca keys an OIDC provisioner on issuer + client ID (both public, PKCE S256, loopback redirect) and group `ACL_StepCA_Admin` | In the realm config; re-run the config Job |
 | `applications/step-ca` | **Not wired.** Fails closed (init container refuses placeholders) until the go-live steps below |
 | Provisioners | `agent-scotty` (OIDC: X.509 client certs, SSH host certs), `agent-scotty-ssh` (X5C: SSH user certs `scotty`, `lab-apply`), `human-esten` (OIDC: SSH user cert `esten`) |
 
@@ -54,7 +54,7 @@ no more). Requirements: `pcd-lab-manager/docs/superpowers/specs/2026-11-17-openb
      through their Service). The masters were healthy; deleting the Job and `flux reconcile kustomization flux-platform
      -n flux-system --with-source` re-ran it cleanly. Confirm bucket `step-ca-db-barman` exists.
    - Take a manual `Backup` and check `ContinuousArchiving` is `True` (done: `step-ca-db-manual-20261129`).
-   - Re-run the Keycloak config Job (creates client `step-ca`, group `ACL_StepCA_Admin`, and esten's membership):
+   - Re-run the Keycloak config Job (creates clients `step-ca` and `step-ca-human`, group `ACL_StepCA_Admin`, and esten's membership):
      a Flux reconcile recreates `keycloak-config-cli` when it is missing (it has a 600 s TTL). Verify the client and
      the group in the Keycloak admin UI; the Job log does not name resources.
 2. **Restore drill (CA-AT8, CA-R12).** Same pattern as the Harbor drill (`docs/runbooks/harbor.md`). Manifest:
