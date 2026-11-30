@@ -24,3 +24,8 @@ Found while building `applications/step-ca` (2026-11-19, step-ca 0.30.2).
 - zsh does not word-split an unquoted `$var`; loops that pass "a b c" to a script need `${=var}`.
 
 Related: [[step-ca-core-infra]].
+
+**Correction 2026-11-30 (live):** for an OIDC provisioner, `.SANs` and `.Subject.CommonName` in the template are the login's
+identity (email + `<issuer>#<sub>`, CN = token subject), not the CSR's. Read the CSR via `.Insecure.CR` (URIs, DNSNames,
+IPAddresses, EmailAddresses, Subject.CommonName). A JWK stand-in in the offline test hid this; the test now uses OIDC against a
+local fake issuer.
