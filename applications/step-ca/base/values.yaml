@@ -192,13 +192,16 @@ inject:
               options:
                 ssh:
                   template: |
+                    {{- /* An OIDC provisioner adds the login's email to .Principals and sets the key ID to it
+                           (found live 2026-11-30, CA-AT10); the requested principals are in .Insecure.CR. */ -}}
                     {{- if ne .Type "user" }}{{ fail "human-esten issues SSH user certificates only" }}{{ end }}
-                    {{- if ne (len .Principals) 1 }}{{ fail "exactly one principal is required" }}{{ end }}
-                    {{- if ne (index .Principals 0) "esten" }}{{ fail "principal must be esten" }}{{ end }}
+                    {{- $pr := .Insecure.CR.Principals }}
+                    {{- if ne (len $pr) 1 }}{{ fail "exactly one principal is required" }}{{ end }}
+                    {{- if ne (index $pr 0) "esten" }}{{ fail "principal must be esten" }}{{ end }}
                     {
                       "type": {{ toJson .Type }},
                       "keyId": {{ toJson .KeyID }},
-                      "principals": {{ toJson .Principals }},
+                      "principals": {{ toJson $pr }},
                       "extensions": {"permit-pty": ""}
                     }
         tls:

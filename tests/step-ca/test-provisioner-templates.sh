@@ -76,17 +76,17 @@ FP=$(grep "Root Fingerprint" "$W/ca.log" | awk '{print $NF}')
 step ca bootstrap --ca-url "https://127.0.0.1:$PORT" --fingerprint "$FP" --force >/dev/null 2>&1
 
 # --- helpers --------------------------------------------------------------------------------------
-id_token() { # audience subject -> an ID token for the fake issuer: the login identity, NOT the CSR's names
+id_token() { # [audience] ->  -> an ID token for the fake issuer: the login identity, NOT the CSR's names
   local now; now=$(date +%s)
-  printf '{"iss":"%s","aud":"step-ca","sub":"login-user","email":"esten@example.com","email_verified":true,"groups":["ACL_StepCA_Admin"],"iat":%s,"nbf":%s,"exp":%s}' "$ISS" "$now" "$now" "$((now+300))" \
-    | step crypto jwt sign --key "$W/idp.json" --kid idp1 --alg RS256 --iss "$ISS" --aud step-ca --subtle 2>/dev/null | tail -1
+  printf '{"iss":"%s","aud":"%s","sub":"login-user","email":"esten@example.com","email_verified":true,"groups":["ACL_StepCA_Admin"],"iat":%s,"nbf":%s,"exp":%s}' "$ISS" "${1:-step-ca}" "$now" "$now" "$((now+300))" \
+    | step crypto jwt sign --key "$W/idp.json" --kid idp1 --alg RS256 --iss "$ISS" --aud "${1:-step-ca}" --subtle 2>/dev/null | tail -1
 }
 strip() { sed 's/\x1b\[[0-9;]*m//g'; }
 sign() { # name provisioner cn san... -> exit 0 if issued
   local n=$1 prov=$2 cn=$3; shift 3; local args=() u
   for u in "$@"; do args+=(--san "$u"); done
   step certificate create "$cn" "$W/$n.csr" "$W/$n.key" --csr --kty EC --curve P-256 --no-password --insecure -f ${args[@]+"${args[@]}"} >/dev/null 2>&1
-  local tok; tok=$(id_token agent-scotty "$cn") # agent-scotty is OIDC with clientID step-ca
+  local tok; tok=$(id_token step-ca) # agent-scotty is OIDC with clientID step-ca
   step ca sign --force --token "$tok" "$W/$n.csr" "$W/$n.crt" >"$W/$n.out" 2>&1
 }
 expect_ok()   { sign "$@" || { strip <"$W/$1.out" >&2; fail "expected issuance: $1"; }; echo "ok   $1"; }
@@ -160,4 +160,18 @@ host_cert host-ip 10.0.0.1 && fail "host IP principal must be refused"; echo "de
 host_cert host-other testhost.example.com && fail "host principal outside the lab domain must be refused"; echo "deny ssh host principal outside the lab domain"
 step ssh renew --force "$W/host-ok-cert.pub" "$W/host-ok" >"$W/renew.out" 2>&1 || { strip <"$W/renew.out" >&2; fail "step ssh renew failed"; }
 echo "ok   step ssh renew"
+# --- human-esten (OIDC, client step-ca-human): esten's SSH USER certs, principal esten only (OB-D21) -----------
+human_cert() { # name principal -> exit 0 if issued
+  local n=$1 pr=$2
+  rm -f "$W/$n" "$W/$n.pub" "$W/$n-cert.pub"; ssh-keygen -q -t ed25519 -N '' -f "$W/$n"
+  step ssh certificate --sign --provisioner human-esten --token "$(id_token step-ca-human)" --principal "$pr" --force --no-password --insecure esten "$W/$n.pub" >"$W/$n.out" 2>&1
+}
+human_cert human-ok esten || { strip <"$W/human-ok.out" >&2; fail "human-esten refused principal esten"; }
+ssh-keygen -L -f "$W/human-ok-cert.pub" > "$W/L-human"
+grep -q "permit-pty" "$W/L-human" || fail "human-esten cert should allow a pty"
+! grep -Eq "permit-(port|agent|X11)-forwarding|source-address" "$W/L-human" || fail "human-esten cert must not allow forwarding"
+[ "$(sed -n '/Principals:/,/Critical/p' "$W/L-human" | grep -vE 'Principals|Critical' | tr -d ' \n')" = "esten" ] || fail "human-esten cert principals must be exactly esten"
+echo "ok   human-esten: principal exactly esten, pty only"
+human_cert human-root root && fail "human-esten must refuse root"; echo "deny human-esten principal root"
+human_cert human-other scotty && fail "human-esten must refuse scotty"; echo "deny human-esten principal scotty"
 echo "ALL PASSED"
