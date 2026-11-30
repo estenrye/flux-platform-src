@@ -4,24 +4,27 @@
 #
 # What it covers: the per-agent identity rule (one URI SAN spiffe://agents.rye.ninja/scotty/<consumer>,
 # CN, no DNS SAN, clientAuth only, 30 d), mTLS renewal, the SSH principal policy and the per-principal
-# SSH options (source-address, no pty for lab-apply). What it cannot cover: the OIDC login itself
-# (the OIDC provisioners are swapped for JWK ones with identical claims/options, because step-ca
-# fetches the OIDC discovery document at start) and Barbican/Keycloak/Postgres. Those are CA-AT2..AT10
-# against the live CA (docs/runbooks/step-ca.md).
+# SSH options (source-address, no pty for lab-apply). The OIDC provisioners are kept as OIDC and pointed
+# at a local fake issuer (a static discovery document + JWKS served by python, ID tokens signed with a
+# throwaway key), because an OIDC provisioner REPLACES .SANs and .Subject.CommonName with the login's
+# identity: a JWK stand-in hid that and the live CA refused every CSR (2026-11-30). What it cannot cover:
+# the real Keycloak login (MFA, groups mapping) and Barbican/Postgres: CA-AT2..AT10 against the live CA
+# (docs/runbooks/step-ca.md).
 #
 # Needs: step, step-ca, yq (mikefarah), python3. Exits non-zero on the first failed expectation.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 VALUES=applications/step-ca/base/values.yaml
 W=$(mktemp -d); # CAPID is unset until step-ca starts; an unguarded `kill ${CAPID:-0}` would signal the whole process group.
-trap '[ -z "${CAPID:-}" ] || kill "$CAPID" 2>/dev/null || true; rm -rf "$W"' EXIT
+trap '[ -z "${CAPID:-}" ] || kill "$CAPID" 2>/dev/null || true; [ -z "${IDPID:-}" ] || kill "$IDPID" 2>/dev/null || true; rm -rf "$W"' EXIT
 export STEPPATH=$W/sp; mkdir -p "$STEPPATH"/{certs,secrets,config}
 PORT=${PORT:-19443}
+IDP_PORT=${IDP_PORT:-19500}
+ISS=http://127.0.0.1:$IDP_PORT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # --- static check: step-ca identifies an OIDC provisioner by issuer + client ID and will not start with
 # two that share both ("cannot add multiple provisioners with the same id", found live 2026-11-29).
-# The OIDC provisioners are swapped for JWK ones below, so this has to be checked on values.yaml itself.
 dups=$(yq '[.inject.config.files."ca.json".authority.provisioners[] | select(.type == "OIDC") | .configurationEndpoint + " " + .clientID] | group_by(.) | map(select(length > 1)) | length' "$VALUES")
 [ "$dups" = "0" ] || fail "two OIDC provisioners in values.yaml share a configurationEndpoint and clientID"
 echo "ok   no two OIDC provisioners share an issuer and client ID"
@@ -31,16 +34,27 @@ step certificate create "Test Root" "$STEPPATH/certs/root_ca.crt" "$STEPPATH/sec
 step certificate create "Test Intermediate" "$STEPPATH/certs/intermediate_ca.crt" "$STEPPATH/secrets/intermediate_ca_key" --profile intermediate-ca --ca "$STEPPATH/certs/root_ca.crt" --ca-key "$STEPPATH/secrets/root_ca_key" --kty EC --curve P-256 --no-password --insecure >/dev/null 2>&1
 step crypto keypair "$W/ssh_user.pub" "$STEPPATH/secrets/ssh_user_ca_key" --kty OKP --curve Ed25519 --no-password --insecure --format ssh >/dev/null 2>&1 || ssh-keygen -q -t ed25519 -N '' -f "$STEPPATH/secrets/ssh_user_ca_key" >/dev/null
 step crypto keypair "$W/ssh_host.pub" "$STEPPATH/secrets/ssh_host_ca_key" --kty OKP --curve Ed25519 --no-password --insecure --format ssh >/dev/null 2>&1 || ssh-keygen -q -t ed25519 -N '' -f "$STEPPATH/secrets/ssh_host_ca_key" >/dev/null
-step crypto jwk create "$W/jwk.pub" "$W/jwk.json" --kty EC --crv P-256 --use sig --alg ES256 --no-password --insecure --kid test >/dev/null 2>&1
+# Fake OIDC issuer: RSA signing key, static discovery + JWKS over http.
+step crypto jwk create "$W/idp.pub" "$W/idp.json" --kty RSA --size 2048 --use sig --alg RS256 --kid idp1 --no-password --insecure >/dev/null 2>&1
+mkdir -p "$W/idp/.well-known"
+W="$W" ISS="$ISS" python3 -I - <<'PY'
+import json, os
+w, iss = os.environ["W"], os.environ["ISS"]
+json.dump({"keys": [json.load(open(f"{w}/idp.pub"))]}, open(f"{w}/idp/jwks.json", "w"))
+json.dump({"issuer": iss, "authorization_endpoint": iss + "/auth", "token_endpoint": iss + "/token", "jwks_uri": iss + "/jwks.json",
+           "id_token_signing_alg_values_supported": ["RS256"], "response_types_supported": ["code"], "subject_types_supported": ["public"]},
+          open(f"{w}/idp/.well-known/openid-configuration", "w"))
+PY
+(cd "$W/idp" && exec python3 -I -m http.server "$IDP_PORT" --bind 127.0.0.1 >/dev/null 2>&1) & IDPID=$!
+sleep 0.5
 
-# --- ca.json from values.yaml, with OIDC -> JWK and paths/db made local --------------------------
+# --- ca.json from values.yaml, with the OIDC issuer and paths/db made local --------------------------
 yq -o=json '.inject.config.files."ca.json"' "$VALUES" > "$W/ca.values.json"
 INTERMEDIATE_B64=$(base64 < "$STEPPATH/certs/intermediate_ca.crt" | tr -d '\n')
-W="$W" PORT="$PORT" STEPPATH="$STEPPATH" INTERMEDIATE_B64="$INTERMEDIATE_B64" python3 -I - <<'PY'
+W="$W" PORT="$PORT" STEPPATH="$STEPPATH" INTERMEDIATE_B64="$INTERMEDIATE_B64" ISS="$ISS" python3 -I - <<'PY'
 import json, os
 w, sp = os.environ["W"], os.environ["STEPPATH"]
 c = json.load(open(f"{w}/ca.values.json"))
-jwk = json.load(open(f"{w}/jwk.pub"))
 c["root"], c["crt"], c["key"] = f"{sp}/certs/root_ca.crt", f"{sp}/certs/intermediate_ca.crt", f"{sp}/secrets/intermediate_ca_key"
 c["ssh"] = {"hostKey": f"{sp}/secrets/ssh_host_ca_key", "userKey": f"{sp}/secrets/ssh_user_ca_key"}
 c["address"], c["insecureAddress"] = f"127.0.0.1:{os.environ['PORT']}", ""
@@ -50,12 +64,9 @@ c["db"] = {"type": "badgerv2", "dataSource": f"{w}/db"}
 c["crl"] = {"enabled": False}
 for p in c["authority"]["provisioners"]:
     if p["type"] == "OIDC":
-        for k in ("clientID", "clientSecret", "configurationEndpoint", "groups"):
-            p.pop(k, None)
-        p["type"], p["key"] = "JWK", jwk
+        p["configurationEndpoint"] = os.environ["ISS"] + "/.well-known/openid-configuration"
     if p["type"] == "X5C":
         p["roots"] = os.environ["INTERMEDIATE_B64"]
-# provisioner names are unique in values.yaml; the JWK stand-ins share one test key
 json.dump(c, open(f"{sp}/config/ca.json", "w"))
 PY
 step-ca "$STEPPATH/config/ca.json" --password-file /dev/null >"$W/ca.log" 2>&1 & CAPID=$!
@@ -65,12 +76,17 @@ FP=$(grep "Root Fingerprint" "$W/ca.log" | awk '{print $NF}')
 step ca bootstrap --ca-url "https://127.0.0.1:$PORT" --fingerprint "$FP" --force >/dev/null 2>&1
 
 # --- helpers --------------------------------------------------------------------------------------
+id_token() { # audience subject -> an ID token for the fake issuer: the login identity, NOT the CSR's names
+  local now; now=$(date +%s)
+  printf '{"iss":"%s","aud":"step-ca","sub":"login-user","email":"esten@example.com","email_verified":true,"groups":["ACL_StepCA_Admin"],"iat":%s,"nbf":%s,"exp":%s}' "$ISS" "$now" "$now" "$((now+300))" \
+    | step crypto jwt sign --key "$W/idp.json" --kid idp1 --alg RS256 --iss "$ISS" --aud step-ca --subtle 2>/dev/null | tail -1
+}
 strip() { sed 's/\x1b\[[0-9;]*m//g'; }
 sign() { # name provisioner cn san... -> exit 0 if issued
   local n=$1 prov=$2 cn=$3; shift 3; local args=() u
   for u in "$@"; do args+=(--san "$u"); done
   step certificate create "$cn" "$W/$n.csr" "$W/$n.key" --csr --kty EC --curve P-256 --no-password --insecure -f ${args[@]+"${args[@]}"} >/dev/null 2>&1
-  local tok; tok=$(step ca token "$cn" ${args[@]+"${args[@]}"} --provisioner "$prov" --key "$W/jwk.json" --not-after 5m 2>/dev/null | tail -1)
+  local tok; tok=$(id_token agent-scotty "$cn") # agent-scotty is OIDC with clientID step-ca
   step ca sign --force --token "$tok" "$W/$n.csr" "$W/$n.crt" >"$W/$n.out" 2>&1
 }
 expect_ok()   { sign "$@" || { strip <"$W/$1.out" >&2; fail "expected issuance: $1"; }; echo "ok   $1"; }
@@ -80,9 +96,8 @@ URI=spiffe://agents.rye.ninja/scotty
 # --- X.509 identity rule (CA-AT2, CA-AT3) -----------------------------------------------------------
 expect_ok   applier agent-scotty scotty-applier "$URI/applier"
 expect_ok   runtime agent-scotty scotty-runtime "$URI/runtime"
-# The live OIDC provisioner adds the user's email to the SANs; the template must drop it, not refuse (found live 2026-11-30).
-expect_ok   email-san agent-scotty scotty-applier "$URI/applier" esten@example.com
-step certificate inspect "$W/email-san.crt" --format json | grep -qi 'esten@example.com' && fail "email SAN leaked into the certificate"
+# The OIDC login supplies CN "login-user" and an email SAN of its own; neither may reach the certificate.
+expect_deny email-san agent-scotty scotty-applier "$URI/applier" esten@example.com
 expect_deny other-agent agent-scotty scotty-applier spiffe://agents.rye.ninja/evil/applier
 expect_deny unknown-consumer agent-scotty scotty-applier "$URI/admin"
 expect_deny trailing-path agent-scotty scotty-applier "$URI/applier/x"
