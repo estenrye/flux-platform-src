@@ -15,4 +15,4 @@ patches:
 
 images:
   - name: public.ecr.aws/rolesanywhere/credential-helper
-    digest: sha256:d06f1c35dd683d6f67c950fec3e39b3599bca5471acf05d8554650299d1029d7
+    digest: sha256:0dcc7f1bc7630d3bea5c80b9073ac1e6df8da32d5c1ee5b57b2bae5314647ebf
